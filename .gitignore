@@ -1,0 +1,8 @@
+*.keystore
+*.jks
+.ks-pass
+build/
+*.apk
+*.idsig
+tokens.json
+relay_url.txt
