@@ -65,6 +65,7 @@ public class PalmA11y extends AccessibilityService {
         } catch (Throwable ignored) {
         }
         instance = this;
+        try { Store.setA11yWasOn(this, true); } catch (Throwable ignored) {}
     }
 
     @Override

@@ -124,6 +124,27 @@ public class LinkService extends Service {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // 1.2.8: 用户划掉后台卡片时服务不跟着死（stopWithTask=false
+        // + 这里自恢复）。ColorOS 强杀进程时这条也救不了，靠电池
+        // 白名单/锁定后台，首页有引导。
+        try {
+            if (Store.isServiceWanted(this)
+                    && !Store.getBaseUrl(this).isEmpty()) {
+                running = true;
+                try { startForegroundCompat(); } catch (Throwable ignored) {}
+                try { ensureWorker(); } catch (Throwable ignored) {}
+                if (Store.wasA11yOn(this)
+                        && !BootReceiver.isA11yEnabled(this)) {
+                    new Thread(() -> Engine.ensureA11yViaShizuku(this),
+                            "palm-a11y-heal").start();
+                }
+            }
+        } catch (Throwable ignored) {}
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public IBinder onBind(Intent intent) {
         return null;
     }

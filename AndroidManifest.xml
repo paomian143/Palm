@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.palm143"
-    android:versionCode="127"
-    android:versionName="1.2.7">
+    android:versionCode="128"
+    android:versionName="1.2.8">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -50,9 +50,9 @@
             <meta-data android:name="android.accessibilityservice"
                 android:resource="@xml/a11y" />
         </service>
-        <service android:name=".LinkService" android:exported="false"
+        <service android:name=".LinkService" android:exported="false" android:stopWithTask="false"
             android:foregroundServiceType="mediaProjection" />
-        <service android:name=".FloatBall" android:exported="false" />
+        <service android:name=".FloatBall" android:exported="false" android:stopWithTask="false" />
         <provider
             android:name=".PalmShizukuProvider"
             android:authorities="app.palm143.shizuku"

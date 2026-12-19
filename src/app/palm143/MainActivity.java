@@ -509,6 +509,7 @@ public class MainActivity extends Activity {
         handler.postDelayed(refreshLoop, 2000);
         try { FloatBall.sync(this, true); } catch (Throwable ignored) {}
         try { requestHighRefreshRate(); } catch (Throwable ignored) {}
+        try { healA11yIfNeeded(); } catch (Throwable ignored) {}
     }
 
     @Override
@@ -1000,6 +1001,10 @@ public class MainActivity extends Activity {
         perms.addView(hairline());
         perms.addView(permRow("record", "录音", "内录与麦克风",
                 v -> onRecordRow()));
+        perms.addView(hairline());
+        perms.addView(permRow("battery", "保活（防杀后台）",
+                "电池不优化+自启动，划掉后台也不死",
+                v -> onBatteryRow()));
         permCardView = Glass.card(this, perms, 26);
         col.addView(permCardView);
         syncPermVisibility();
@@ -1757,7 +1762,7 @@ public class MainActivity extends Activity {
         col.addView(buildDeveloperCard());
         col.addView(sectionTitle("关于"));
         LinearLayout about = cardContent();
-        about.addView(text("Palm 1.2.7", 17, INK, true));
+        about.addView(text("Palm 1.2.8", 17, INK, true));
         about.addView(spacer(1, dp(4)));
         about.addView(text("由主开发者 paomian143 自主开发：液态玻璃界面与"
                 + "远程操控核心均为自写实现，仅复用第三方库 Shizuku"
@@ -2426,7 +2431,7 @@ public class MainActivity extends Activity {
         dev.addView(infoRow("GitHub 仓库", "paomian143/Palm", v -> openUrl(
                 "https://github.com/paomian143/Palm")));
         dev.addView(hairline());
-        dev.addView(infoRow("检查更新", "当前 1.2.7", v -> checkUpdate()));
+        dev.addView(infoRow("检查更新", "当前 1.2.8", v -> checkUpdate()));
         updateStatus = text("", 12, SUB, false);
         updateStatus.setPadding(dp(2), dp(2), dp(2), dp(6));
         dev.addView(updateStatus);
@@ -3599,6 +3604,50 @@ public class MainActivity extends Activity {
             safeStart(launch, "打不开 Shizuku");
         } else {
             toast("未找到 Shizuku，请先安装并启动它");
+        }
+    }
+
+    /** 1.2.8: 无障碍被系统关后，打开 Palm 自动用 Shizuku 重开，
+     *  不用再手开。只恢复用户曾经开过的。 */
+    private void healA11yIfNeeded() {
+        if (!Store.wasA11yOn(this) || BootReceiver.isA11yEnabled(this)) {
+            return;
+        }
+        new Thread(() -> {
+            boolean ok = Engine.ensureA11yViaShizuku(this);
+            runOnUiThread(() -> {
+                toast(ok ? "无障碍已自动恢复"
+                        : "无障碍被系统关了，点状态行手动重开");
+                try { refreshStatus(); } catch (Throwable ignored) {}
+            });
+        }, "palm-a11y-heal").start();
+    }
+
+    /** 保活引导：电池不优化（系统弹窗）+ 自启动/锁定后台说明。
+     *  ColorOS 强杀时软件自己救不回来，这三样是真解法。 */
+    private void onBatteryRow() {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager)
+                    getSystemService(Context.POWER_SERVICE);
+            if (pm != null && pm.isIgnoringBatteryOptimizations(
+                    getPackageName())) {
+                toast("电池已不优化。再把 Palm 在后台卡片里锁定、"
+                        + "自启动打开，就最稳");
+                try {
+                    safeStart(new Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + getPackageName())),
+                            "打不开应用设置");
+                } catch (Throwable ignored) {}
+                return;
+            }
+            Intent intent = new Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName()));
+            safeStart(intent, "打不开电池设置");
+            toast("选允许。再锁定后台卡片+开自启动");
+        } catch (Throwable t) {
+            toast("打不开电池设置，去设置里搜 Palm 电池");
         }
     }
 

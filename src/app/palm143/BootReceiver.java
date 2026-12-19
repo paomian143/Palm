@@ -29,7 +29,13 @@ public class BootReceiver extends BroadcastReceiver {
                 LinkService.start(ctx);
             }
             if (Store.wasA11yOn(ctx) && !isA11yEnabled(ctx)) {
-                notifyA11yOff(ctx);
+                // 1.2.8: 先用 Shizuku 自动重开，失败才提醒手动开。
+                final Context app = ctx.getApplicationContext();
+                new Thread(() -> {
+                    if (!Engine.ensureA11yViaShizuku(app)) {
+                        notifyA11yOff(app);
+                    }
+                }, "palm-a11y-heal").start();
             }
             PalmWidget.refreshAll(ctx);
         } catch (Throwable ignored) {}

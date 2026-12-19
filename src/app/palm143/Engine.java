@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class Engine {
 
-    public static final String VERSION = "1.2.7";
+    public static final String VERSION = "1.2.8";
 
     private static final int MAX_FILE_READ_BYTES = 2 * 1024 * 1024;
     private static final int MAX_SHELL_OUTPUT_CHARS = 64 * 1024;
@@ -883,6 +883,35 @@ public final class Engine {
             return v instanceof Integer ? (Integer) v : null;
         } catch (Throwable t) {
             return null;
+        }
+    }
+
+    /** 1.2.8 保活：无障碍被系统关（划掉后台/覆盖装/ColorOS 杀进程）
+     *  后，用 Shizuku（shell 权限）把它加回 enabled 列表，不动别人
+     *  的无障碍服务。只在用户曾经开过时调用，绝不擅自首开。 */
+    public static boolean ensureA11yViaShizuku(Context ctx) {
+        try {
+            String mine = ctx.getPackageName() + "/"
+                    + ctx.getPackageName() + ".PalmA11y";
+            String cur = android.provider.Settings.Secure.getString(
+                    ctx.getContentResolver(),
+                    android.provider.Settings.Secure
+                            .ENABLED_ACCESSIBILITY_SERVICES);
+            if (cur != null && cur.contains(ctx.getPackageName())) {
+                return true;
+            }
+            if (cur != null && !cur.matches("[A-Za-z0-9._/:]*")) {
+                return false;
+            }
+            String next = (cur == null || cur.isEmpty())
+                    ? mine : cur + ":" + mine;
+            String cmd = "settings put secure "
+                    + "enabled_accessibility_services '" + next + "'; "
+                    + "settings put secure accessibility_enabled 1";
+            JSONObject r = shellViaShizuku(cmd, 8000);
+            return r != null && r.optInt("exit_code", -1) == 0;
+        } catch (Throwable t) {
+            return false;
         }
     }
 

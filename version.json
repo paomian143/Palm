@@ -1,1 +1,1 @@
-{"apkUrl": "https://github.com/paomian143/Palm/releases/download/v1.2.7/Palm-1.2.7.apk", "notes": "1.2.7：修急停后不能再启用/软件关闭（急停只拒绝指令、不断连接，解除即恢复）；首页精简到状态/连接三步/复制连接信息/急停，教程高级移「我的」；底栏不压内容；连接串带管理员钥匙。含1.2.6全部：默认极速、内置AI（DeepSeek/豆包/通义）、高帧、简洁图标、崩溃日志。", "versionCode": 127, "versionName": "1.2.7"}
+{"apkUrl": "https://github.com/paomian143/Palm/releases/download/v1.2.8/Palm-1.2.8.apk", "notes": "1.2.8：无障碍保活——划掉后台服务不跟着死，覆盖装/开机/打开 Palm 时无障碍被系统关掉会自动恢复不用手开；权限卡新增保活引导（电池不优化/锁定后台/自启动）。含1.2.7急停修复与首页精简、1.2.6默认极速与内置AI（DeepSeek/豆包/通义）。", "versionCode": 128, "versionName": "1.2.8"}
