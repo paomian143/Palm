@@ -228,7 +228,7 @@ public class PalmRunTest {
         selectPage(0);
         String[] homeTexts = {"没有中继？自己建一个（免费，图文教程）",
                 "一键复制中继代码", "复制手机钥匙", "复制管理员钥匙",
-                "打开 Cloudflare 控制台", "复制 AI 提速提示词（发给 AI）"};
+                "打开 Cloudflare 控制台", "复制提速提示词"};
         for (String tx : homeTexts) {
             View v = findText(tx);
             System.out.println("home entry " + tx + " found=" + (v != null));
@@ -236,7 +236,7 @@ public class PalmRunTest {
             if (v.isClickable()) { v.performClick(); idle(400); }
         }
         // Prompt button really copies the embedded prompt
-        View promptBtn = findText("复制 AI 提速提示词（发给 AI）");
+        View promptBtn = findText("复制提速提示词");
         assertNotNull(promptBtn);
         View promptChip = promptBtn.getParent() instanceof View
                 ? (View) promptBtn.getParent() : promptBtn;
@@ -832,7 +832,7 @@ public class PalmRunTest {
                 f.toPath()), "UTF-8");
         System.out.println("crash log head="
                 + body.substring(0, Math.min(80, body.length())));
-        assertTrue(body.contains("Palm 1.2.6"));
+        assertTrue(body.contains("Palm " + Engine.VERSION));
         assertTrue(body.contains("boom-test-1"));
         PalmApp.writeCrash(act, Thread.currentThread(),
                 new RuntimeException("boom-test-2"));
