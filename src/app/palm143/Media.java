@@ -875,8 +875,8 @@ public final class Media {
             int dpi = size[2];
             int bitrate = requestedBitrate > 0
                     ? clamp(requestedBitrate, 200_000, 20_000_000)
-                    : clamp((int) ((long) width * height * 30 * 0.12),
-                            800_000, 6_000_000);
+                    : clamp((int) ((long) width * height * 30 * 0.08),
+                            600_000, 4_000_000);
 
             // Create the encoder/display up front so a dead reused
             // projection can be re-consented and retried once, and so

@@ -56,6 +56,7 @@ public class LinkService extends Service {
 
     public static volatile boolean wsActive = false;
     public static volatile boolean running = false;
+    public static final String ACTION_KILL = "app.palm143.NOTIF_KILL";
 
     private static volatile LinkService instance;
 
@@ -103,6 +104,14 @@ public class LinkService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_KILL.equals(intent.getAction())) {
+            // Notification emergency-stop button.
+            Store.setKill(this, true);
+            Store.setServiceWanted(this, false);
+            stop(this);
+            PalmWidget.refreshAll(this);
+            return START_NOT_STICKY;
+        }
         running = true;
         // After an overlay update the system may restart this sticky
         // service before the user ever opens the app; any throw here
@@ -121,6 +130,7 @@ public class LinkService extends Service {
     public void onDestroy() {
         running = false;
         wsActive = false;
+        PalmWidget.refreshAll(this);
         shutdownWorker();
         if (instance == this) {
             instance = null;
@@ -204,8 +214,17 @@ public class LinkService extends Service {
                 : new Notification.Builder(this);
         builder.setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setContentTitle("Palm")
-                .setContentText("Palm 运行中")
-                .setOngoing(true);
+                .setContentText(wsActive ? "● 在线 · AI 已连接"
+                        : "◐ 连接中…（离线自动重连）")
+                .setOngoing(true)
+                .setOnlyAlertOnce(true);
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT
+                | PendingIntent.FLAG_IMMUTABLE;
+        Intent kill = new Intent(this, LinkService.class)
+                .setAction(ACTION_KILL);
+        builder.addAction(new Notification.Action.Builder(
+                android.R.drawable.ic_lock_power_off, "急停",
+                PendingIntent.getService(this, 4, kill, piFlags)).build());
         Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
         if (launch != null) {
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -215,6 +234,19 @@ public class LinkService extends Service {
             builder.setContentIntent(PendingIntent.getActivity(this, 0, launch, flags));
         }
         return builder.build();
+    }
+
+    /** Push current online/offline state to the resident
+     *  notification and the desktop widget. */
+    private void refreshStatusSurfaces() {
+        try {
+            NotificationManager nm = (NotificationManager)
+                    getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null && running) {
+                nm.notify(NOTIFICATION_ID, buildNotification());
+            }
+        } catch (Throwable ignored) {}
+        PalmWidget.refreshAll(this);
     }
 
     // -------------------------------------------------------------- 主循环
@@ -284,6 +316,8 @@ public class LinkService extends Service {
         try {
             socket.setTcpNoDelay(true);
             socket.setKeepAlive(true);
+            try { socket.setSendBufferSize(256 * 1024); } catch (Throwable ignored) {}
+            try { socket.setReceiveBufferSize(256 * 1024); } catch (Throwable ignored) {}
             socket.connect(new InetSocketAddress(host, port), 10_000);
             socket.setSoTimeout(90_000);
             if (socket instanceof SSLSocket) {
@@ -294,6 +328,7 @@ public class LinkService extends Service {
             ws.handshake(host, port, secure, path, token);
 
             wsActive = true;
+            refreshStatusSurfaces();
             pingThread = startPingThread(ws);
             while (running) {
                 String message = ws.readTextMessage();
@@ -305,6 +340,7 @@ public class LinkService extends Service {
             return true;
         } finally {
             wsActive = false;
+            refreshStatusSurfaces();
             if (pingThread != null) {
                 pingThread.interrupt();
             }

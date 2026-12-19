@@ -56,6 +56,8 @@ public final class Guard {
         READ_ONLY.add("screen.status");
         READ_ONLY.add("audio.next");
         READ_ONLY.add("screen.next");
+        READ_ONLY.add("voice.next");
+        READ_ONLY.add("voice.count");
     }
 
     /** shell 命令里的 rm（独立词，避免误伤 "confirm" 之类）。 */
@@ -76,6 +78,22 @@ public final class Guard {
         if ("files.delete".equals(tool)) {
             return true;
         }
+        if ("files.write".equals(tool) && args != null
+                && !args.optBoolean("append", false)) {
+            // Overwriting an existing file is destructive.
+            String path = args.optString("path", "");
+            try {
+                java.io.File root = android.os.Environment
+                        .getExternalStorageDirectory().getCanonicalFile();
+                java.io.File target = path.startsWith("/")
+                        ? new java.io.File(path).getCanonicalFile()
+                        : new java.io.File(root, path).getCanonicalFile();
+                if (target.getPath().startsWith(root.getPath())
+                        && target.isFile() && target.length() > 0) {
+                    return true;
+                }
+            } catch (Throwable ignored) {}
+        }
         if ("shell".equals(tool)) {
             String cmd = args == null ? "" : args.optString("cmd", "");
             return isDestructiveShell(cmd);
@@ -93,8 +111,22 @@ public final class Guard {
         }
         return c.contains("pm uninstall")
                 || c.contains("pm clear")
+                || c.contains("pm disable")
                 || c.contains("settings put")
-                || c.contains("reboot");
+                || c.contains("reboot")
+                || c.contains("shutdown")
+                || c.contains("mkfs")
+                || c.contains("shred")
+                || c.contains("truncate")
+                || c.contains("-delete")
+                || c.contains("killall")
+                || c.contains("setprop")
+                || c.contains("svc wifi")
+                || c.contains("svc data")
+                || Pattern.compile("(?<![\\w./-])dd(?=\\s|$)")
+                        .matcher(c).find()
+                || Pattern.compile("(?<![\\w./-])mv(?=\\s|$)")
+                        .matcher(c).find();
     }
 
     /**

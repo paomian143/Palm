@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class Engine {
 
-    public static final String VERSION = "1.2.3";
+    public static final String VERSION = "1.2.5";
 
     private static final int MAX_FILE_READ_BYTES = 2 * 1024 * 1024;
     private static final int MAX_SHELL_OUTPUT_CHARS = 64 * 1024;
@@ -96,6 +96,26 @@ public final class Engine {
                     return macro(app, args);
                 case "notify":
                     return notify(app, args);
+                case "voice.next": {
+                    // Drain one floating-ball voice note (user spoke
+                    // / typed it on purpose for the AI to pick up).
+                    JSONObject note = Store.popVoiceNote(app);
+                    JSONObject r = ok();
+                    if (note == null) {
+                        r.put("empty", true);
+                        r.put("remaining", 0);
+                    } else {
+                        r.put("text", note.optString("text"));
+                        r.put("ts", note.optLong("ts"));
+                        r.put("remaining", note.optInt("remaining"));
+                    }
+                    return r;
+                }
+                case "voice.count": {
+                    JSONObject r = ok();
+                    r.put("count", Store.voiceNoteCount(app));
+                    return r;
+                }
                 case "shell":
                     return shell(app, args);
                 case "shell.check":
@@ -138,6 +158,8 @@ public final class Engine {
         r.put("ws_active", LinkService.wsActive);
         r.put("shizuku", shizukuAlive());
         r.put("trust_until", Store.getTrustUntil(app));
+        r.put("voice_notes", Store.voiceNoteCount(app));
+        r.put("float_ball", Store.isFloatOn(app));
         r.put("device_id", Store.getDeviceId(app));
         return r;
     }
@@ -153,15 +175,22 @@ public final class Engine {
         switch (tool) {
             case "a11y.tree": {
                 boolean compact = args.optBoolean("compact", false);
-                JSONObject tree = svc.tree(compact);
+                String since = args.optString("since_hash", "");
+                JSONObject tree = (compact && !since.isEmpty())
+                        ? svc.treeSince(since) : svc.tree(compact);
                 if (tree.has("error")) {
                     return fail(tree.optString("error"));
                 }
                 JSONObject r = ok();
                 if (compact) {
-                    r.put("lines", tree.optJSONArray("lines"));
+                    if (tree.optBoolean("unchanged", false)) {
+                        r.put("unchanged", true);
+                    } else {
+                        r.put("lines", tree.optJSONArray("lines"));
+                    }
                     r.put("hash", tree.optString("hash"));
                     r.put("count", tree.optInt("count"));
+                    r.put("next_hints", PalmA11y.nextHints());
                 } else {
                     r.put("tree", tree);
                 }
@@ -258,13 +287,16 @@ public final class Engine {
             return fail("screenshot_failed");
         }
         try {
-            int maxWidth = (int) clamp(args.optLong("max_width", 720), 64, 4096);
-            int quality = (int) clamp(args.optLong("quality", 70), 10, 100);
+            boolean fast = args.optBoolean("fast", false);
+            int maxWidth = (int) clamp(args.optLong("max_width",
+                    fast ? 540 : 720), 64, 4096);
+            int quality = (int) clamp(args.optLong("quality",
+                    fast ? 55 : 70), 10, 100);
             Bitmap scaled = shot;
             if (shot.getWidth() > maxWidth) {
                 int h = Math.max(1, (int) ((long) shot.getHeight() * maxWidth
                         / shot.getWidth()));
-                scaled = Bitmap.createScaledBitmap(shot, maxWidth, h, true);
+                scaled = Bitmap.createScaledBitmap(shot, maxWidth, h, !fast);
             }
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos);
@@ -301,12 +333,30 @@ public final class Engine {
             return fail("tap_failed");
         }
         JSONObject r = ok();
-        if (args.optBoolean("tree", false)) {
-            Thread.sleep(fast ? 150 : 350);
-            JSONObject tree = svc.tree(true);
-            if (!tree.has("error")) {
+        if (args.optBoolean("tree", false)
+                || args.optBoolean("prefetch", false)) {
+            // Prefetch the new screen: poll the tree hash every
+            // 30ms and return as soon as it changes (was a fixed
+            // 350ms sleep), cap 450ms. Read-only -- prefetch never
+            // executes the next action by itself.
+            String before = PalmA11y.lastTreeHash();
+            JSONObject tree = null;
+            long deadline = System.currentTimeMillis()
+                    + (fast ? 300 : 450);
+            while (true) {
+                Thread.sleep(30);
+                tree = svc.tree(true);
+                if (tree.has("error")
+                        || !tree.optString("hash").equals(before)
+                        || System.currentTimeMillis() >= deadline) {
+                    break;
+                }
+            }
+            if (tree != null && !tree.has("error")) {
                 r.put("lines", tree.optJSONArray("lines"));
                 r.put("hash", tree.optString("hash"));
+                r.put("next_hints", PalmA11y.nextHints());
+                r.put("prefetched", true);
             }
         }
         return r;

@@ -28,6 +28,10 @@ public final class Store {
     private static final String K_SKIN = "skin";
     private static final String K_ACCENT = "accentChoice";
     private static final String K_CUSTOM_COLOR = "customColor";
+    private static final String K_WIZARD_DONE = "wizardDone";
+    private static final String K_PATTERN = "bg_pattern";
+    private static final String K_A11Y_WAS_ON = "a11yWasOn";
+    private static final String K_SERVICE_WANTED = "serviceWanted";
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -240,7 +244,7 @@ public final class Store {
     // ------------------------------------------------------------------- skin
 
     public static int getSkin(Context ctx) {
-        return safeInt(ctx, K_SKIN, 0);
+        return safeInt(ctx, K_SKIN, 8); // fresh: 晨雾山峦
     }
 
     public static void setSkin(Context ctx, int skin) {
@@ -263,6 +267,194 @@ public final class Store {
 
     public static void setCustomColor(Context ctx, int color) {
         prefs(ctx).edit().putInt(K_CUSTOM_COLOR, color).apply();
+    }
+
+    // ------------------------------------------------- wizard / restore state
+
+    /** Background overlay pattern; default checkerboard (most
+     *  visible glass refraction), 0 = off. */
+    /** Per-install secret so other apps cannot fake widget taps
+     *  (the widget receiver itself must stay exported for the
+     *  launcher). */
+    public static String widgetSecret(Context ctx) {
+        String v = prefs(ctx).getString("widget_secret", "");
+        if (v == null || v.isEmpty()) {
+            v = java.util.UUID.randomUUID().toString();
+            prefs(ctx).edit().putString("widget_secret", v).apply();
+        }
+        return v;
+    }
+
+    public static int getBgPattern(Context ctx) {
+        // 1.2.5: checkerboard default was too strong/flashy on
+        // real devices (dark grey wash, glass unreadable). New
+        // installs default to soft dots; existing checkerboard
+        // users are migrated once to dots (they can re-pick
+        // checkerboard afterwards, it is much weaker now anyway).
+        if (!safeBoolean(ctx, "pattern_v125")) {
+            prefs(ctx).edit().putBoolean("pattern_v125", true).apply();
+            if (safeInt(ctx, K_PATTERN, 2) == 1) {
+                prefs(ctx).edit().putInt(K_PATTERN, 2).apply();
+            }
+        }
+        return safeInt(ctx, K_PATTERN, 2);
+    }
+
+    public static void setBgPattern(Context ctx, int pattern) {
+        prefs(ctx).edit().putInt(K_PATTERN, pattern).apply();
+    }
+
+    public static boolean isWizardDone(Context ctx) {
+        return safeBoolean(ctx, K_WIZARD_DONE);
+    }
+
+    public static void setWizardDone(Context ctx, boolean done) {
+        prefs(ctx).edit().putBoolean(K_WIZARD_DONE, done).apply();
+    }
+
+    /** Accessibility was on at some point (overlay updates often
+     *  switch it off; used to remind the user to re-enable). */
+    public static boolean wasA11yOn(Context ctx) {
+        return safeBoolean(ctx, K_A11Y_WAS_ON);
+    }
+
+    public static void setA11yWasOn(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(K_A11Y_WAS_ON, on).apply();
+    }
+
+    /** User explicitly started the service (boot/update restore). */
+    public static boolean isServiceWanted(Context ctx) {
+        return safeBoolean(ctx, K_SERVICE_WANTED);
+    }
+
+    public static void setServiceWanted(Context ctx, boolean wanted) {
+        prefs(ctx).edit().putBoolean(K_SERVICE_WANTED, wanted).apply();
+    }
+
+    // ------------------------------------------------------- floating ball
+
+    /** Floating ball master switch (default off). */
+    public static boolean isFloatOn(Context ctx) {
+        return safeBoolean(ctx, "float_on");
+    }
+
+    public static void setFloatOn(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean("float_on", on).apply();
+    }
+
+    /** Global: ball stays when Palm is closed. Off = only while
+     *  Palm is in the foreground. */
+    public static boolean isFloatGlobal(Context ctx) {
+        try {
+            return prefs(ctx).getBoolean("float_global", true);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    public static void setFloatGlobal(Context ctx, boolean global) {
+        prefs(ctx).edit().putBoolean("float_global", global).apply();
+    }
+
+    /** Shape: 0 圆 / 1 胶囊 / 2 方圆 / 3 水滴. */
+    public static int getFloatShape(Context ctx) {
+        return safeInt(ctx, "float_shape", 0);
+    }
+
+    public static void setFloatShape(Context ctx, int shape) {
+        prefs(ctx).edit().putInt("float_shape", shape).apply();
+    }
+
+    /** Ball size in dp, 44..88. */
+    public static int getFloatSize(Context ctx) {
+        return Math.max(44, Math.min(88,
+                safeInt(ctx, "float_size", 58)));
+    }
+
+    public static void setFloatSize(Context ctx, int dp) {
+        prefs(ctx).edit().putInt("float_size",
+                Math.max(44, Math.min(88, dp))).apply();
+    }
+
+    /** Ball opacity percent, 35..100. */
+    public static int getFloatAlpha(Context ctx) {
+        return Math.max(35, Math.min(100,
+                safeInt(ctx, "float_alpha", 92)));
+    }
+
+    public static void setFloatAlpha(Context ctx, int pct) {
+        prefs(ctx).edit().putInt("float_alpha",
+                Math.max(35, Math.min(100, pct))).apply();
+    }
+
+    /** Colour choice index into FloatBall.COLORS, -1 = blue default. */
+    public static int getFloatColor(Context ctx) {
+        return safeInt(ctx, "float_color", 0);
+    }
+
+    public static void setFloatColor(Context ctx, int idx) {
+        prefs(ctx).edit().putInt("float_color", idx).apply();
+    }
+
+    public static int getFloatX(Context ctx) {
+        return safeInt(ctx, "float_x", -1);
+    }
+
+    public static int getFloatY(Context ctx) {
+        return safeInt(ctx, "float_y", -1);
+    }
+
+    public static void setFloatPos(Context ctx, int x, int y) {
+        prefs(ctx).edit().putInt("float_x", x)
+                .putInt("float_y", y).apply();
+    }
+
+    // ---------------------------------------------------------- voice notes
+
+    /** Queue a voice note typed/spoken from the floating ball.
+     *  The AI drains it with the voice.next tool. Capped at 20. */
+    public static void addVoiceNote(Context ctx, String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(
+                    safeString(ctx, "voice_notes").isEmpty()
+                            ? "[]" : safeString(ctx, "voice_notes"));
+            org.json.JSONObject item = new org.json.JSONObject();
+            item.put("text", text.trim());
+            item.put("ts", System.currentTimeMillis());
+            arr.put(item);
+            while (arr.length() > 20) arr.remove(0);
+            prefs(ctx).edit()
+                    .putString("voice_notes", arr.toString()).apply();
+        } catch (Throwable ignored) {}
+    }
+
+    /** Pop the oldest voice note, or null when empty. */
+    public static org.json.JSONObject popVoiceNote(Context ctx) {
+        try {
+            String raw = safeString(ctx, "voice_notes");
+            if (raw.isEmpty()) return null;
+            org.json.JSONArray arr = new org.json.JSONArray(raw);
+            if (arr.length() == 0) return null;
+            org.json.JSONObject first = arr.optJSONObject(0);
+            arr.remove(0);
+            prefs(ctx).edit()
+                    .putString("voice_notes", arr.toString()).apply();
+            if (first != null) first.put("remaining", arr.length());
+            return first;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    public static int voiceNoteCount(Context ctx) {
+        try {
+            String raw = safeString(ctx, "voice_notes");
+            return raw.isEmpty() ? 0
+                    : new org.json.JSONArray(raw).length();
+        } catch (Throwable t) {
+            return 0;
+        }
     }
 
     // ------------------------------------------------------------------ utils

@@ -130,6 +130,52 @@ public class PalmA11y extends AccessibilityService {
      *   hash 为 lines 内容的 SHA-256 前 16 位 hex，用于判断界面是否变化。
      * 无活动窗口时返回 {error:"no_window"}。
      */
+    // Prefetch caches: last compact tree + common-button positions,
+    // filled on every tree read so the next tap/wait is instant.
+    private static volatile String lastTreeHash = "";
+    private static volatile org.json.JSONArray lastTreeLines;
+    private static final java.util.Map<String, int[]> hintCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static volatile long hintCacheAt;
+
+    public static String lastTreeHash() { return lastTreeHash; }
+
+    /** Common next-step buttons seen in the last tree read. */
+    public static JSONObject nextHints() {
+        JSONObject hints = new JSONObject();
+        try {
+            if (System.currentTimeMillis() - hintCacheAt < 5000) {
+                for (java.util.Map.Entry<String, int[]> e
+                        : hintCache.entrySet()) {
+                    org.json.JSONArray b = new org.json.JSONArray();
+                    for (int v : e.getValue()) b.put(v);
+                    hints.put(e.getKey(), b);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return hints;
+    }
+
+    /** Compact tree with incremental reply: if the caller's
+     *  sinceHash matches, lines are omitted (unchanged=true) --
+     *  a few dozen bytes instead of the full tree per poll. */
+    public JSONObject treeSince(String sinceHash) {
+        JSONObject full = tree(true);
+        if (full.has("error")) return full;
+        String hash = full.optString("hash");
+        if (sinceHash != null && !sinceHash.isEmpty()
+                && sinceHash.equals(hash)) {
+            JSONObject out = new JSONObject();
+            try {
+                out.put("unchanged", true);
+                out.put("hash", hash);
+                out.put("count", full.optInt("count"));
+            } catch (Throwable ignored) {}
+            return out;
+        }
+        return full;
+    }
+
     public JSONObject tree(boolean compact) {
         AccessibilityNodeInfo root = null;
         try {
@@ -145,7 +191,10 @@ public class PalmA11y extends AccessibilityService {
                 JSONObject out = new JSONObject();
                 out.put("lines", lines);
                 out.put("count", lines.length());
-                out.put("hash", hashLines(lines));
+                String hash = hashLines(lines);
+                out.put("hash", hash);
+                lastTreeHash = hash;
+                lastTreeLines = lines;
                 return out;
             }
             int[] budget = new int[]{MAX_TREE_NODES};
@@ -223,6 +272,16 @@ public class PalmA11y extends AccessibilityService {
                 sb.append(" clickable");
             }
             lines.put(sb.toString());
+            String label = !text.isEmpty() ? text : desc;
+            if (label.length() <= 6 && (label.equals("返回")
+                    || label.equals("确认") || label.equals("确定")
+                    || label.equals("下一步") || label.equals("取消")
+                    || label.equals("允许") || label.equals("完成")
+                    || label.equals("继续"))) {
+                hintCache.put(label, new int[]{r.left, r.top,
+                        r.right, r.bottom});
+                hintCacheAt = System.currentTimeMillis();
+            }
         }
         int count = node.getChildCount();
         for (int i = 0; i < count; i++) {
@@ -263,6 +322,16 @@ public class PalmA11y extends AccessibilityService {
     public boolean tapText(String target) {
         if (target == null || target.isEmpty()) {
             return false;
+        }
+        // Prefetched position for common buttons (fresh < 2.5s):
+        // coordinate-direct, skips the full tree search.
+        int[] hint = hintCache.get(target);
+        if (hint != null
+                && System.currentTimeMillis() - hintCacheAt < 2500) {
+            if (tapXY((hint[0] + hint[2]) / 2f,
+                    (hint[1] + hint[3]) / 2f)) {
+                return true;
+            }
         }
         AccessibilityNodeInfo found = findByText(target);
         if (found == null) {
@@ -439,7 +508,7 @@ public class PalmA11y extends AccessibilityService {
                 node.getBoundsInScreen(r);
                 if (r.width() > 0 && r.height() > 0) {
                     tapXY(r.centerX(), r.centerY());
-                    sleepQuietly(250);
+                    sleepQuietly(120);
                 }
                 AccessibilityNodeInfo focused =
                         findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
@@ -473,7 +542,7 @@ public class PalmA11y extends AccessibilityService {
                     (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
                 cm.setPrimaryClip(ClipData.newPlainText("palm", text));
-                sleepQuietly(80);
+                sleepQuietly(30);
                 return node.performAction(AccessibilityNodeInfo.ACTION_PASTE);
             }
             return false;
@@ -527,7 +596,7 @@ public class PalmA11y extends AccessibilityService {
             if (System.currentTimeMillis() >= deadline) {
                 return false;
             }
-            sleepQuietly(200);
+            sleepQuietly(60);
         }
     }
 
@@ -543,7 +612,7 @@ public class PalmA11y extends AccessibilityService {
         }
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicReference<Bitmap> result = new AtomicReference<>(null);
-        ExecutorService executor = Executors.newSingleThreadExecutor();
+        ExecutorService executor = shotExecutor();
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, executor,
                     new TakeScreenshotCallback() {
@@ -576,10 +645,23 @@ public class PalmA11y extends AccessibilityService {
             latch.await(5, TimeUnit.SECONDS);
         } catch (Throwable t) {
             return null;
-        } finally {
-            executor.shutdownNow();
         }
         return result.get();
+    }
+
+    private static volatile ExecutorService shotExec;
+
+    private static ExecutorService shotExecutor() {
+        ExecutorService e = shotExec;
+        if (e == null || e.isShutdown()) {
+            e = Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "palm-shot");
+                t.setDaemon(true);
+                return t;
+            });
+            shotExec = e;
+        }
+        return e;
     }
 
     // ------------------------------------------------------------------ 内部

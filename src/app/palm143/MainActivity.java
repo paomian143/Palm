@@ -102,7 +102,7 @@ public class MainActivity extends Activity {
     private static final Object[][] SKINS = {
         {"雾蓝", new int[]{0xFFDFE8EF,0xFFDCE7E2,0xFFE2E9DA,0xFFF0E9D8,0xFFF0E2D6},
          new int[]{0xFF9DB4C4,0xFF9DB8A6,0xFFD3BE9C}, false, 0xFF0A84FF, 0xFF0A84FF},
-        {"深海", new int[]{0xFF14222B,0xFF182E38,0xFF1B383E,0xFF1F403E,0xFF24473F},
+        {"深海", new int[]{0xFF22363F,0xFF27424C,0xFF2C4C52,0xFF315550,0xFF385E55},
          new int[]{0xFF406A80,0xFF357173,0xFF3E7A66}, true, 0xFF4FC3D9, 0xFF64D2FF},
         {"暖阳", new int[]{0xFFF3E3C8,0xFFF0D9BE,0xFFEDD2BC,0xFFE9C9BE,0xFFDCC0C2},
          new int[]{0xFFDDBA92,0xFFD8A98E,0xFFC49CA4}, false, 0xFFE0704F, 0xFFFF3B30},
@@ -110,9 +110,26 @@ public class MainActivity extends Activity {
          new int[]{0xFFACC49E,0xFF7FA888,0xFF5E8A74}, false, 0xFF1E8A62, 0xFF34C759},
         {"紫霞", new int[]{0xFFE6E0EE,0xFFDCD4E8,0xFFD2CBE0,0xFFC6C4D8,0xFFB4BACA},
          new int[]{0xFFB4A4C8,0xFF948CB4,0xFF7E8CA8}, false, 0xFF7357D6, 0xFF7D5CFF},
-        {"曜黑", new int[]{0xFF16191E,0xFF1B1F25,0xFF20252D,0xFF262C35,0xFF2E343F},
+        {"曜黑", new int[]{0xFF262B33,0xFF2B313A,0xFF313844,0xFF38414E,0xFF404A59},
          new int[]{0xFF3A4658,0xFF304A4A,0xFF4C4456}, true, 0xFF4FC3D9, 0xFFFF9F0A},
+        // 6/7 placeholders (photo / custom colour use their own data)
+        {"雾蓝", new int[]{0xFFDFE8EF,0xFFDCE7E2,0xFFE2E9DA,0xFFF0E9D8,0xFFF0E2D6},
+         new int[]{0xFF9DB4C4,0xFF9DB8A6,0xFFD3BE9C}, false, 0xFF0A84FF, 0xFF0A84FF},
+        {"雾蓝", new int[]{0xFFDFE8EF,0xFFDCE7E2,0xFFE2E9DA,0xFFF0E9D8,0xFFF0E2D6},
+         new int[]{0xFF9DB4C4,0xFF9DB8A6,0xFFD3BE9C}, false, 0xFF0A84FF, 0xFF0A84FF},
+        // 8-11 built-in glass-showcase backgrounds (BgArt scenes);
+        // 8 晨雾山峦 is the fresh-install default -- layered hills
+        // give the strongest refraction.
+        {"晨雾山峦", new int[]{0xFFDCE9F0,0xFFD8E6E2,0xFFE4EAD8,0xFFF0E8D2,0xFFEAD9C2},
+         new int[]{0xFFA8BFC8,0xFF9DB8A6,0xFFD3BE9C}, false, 0xFF2E7D9B, 0xFF34C759},
+        {"深海光影", new int[]{0xFF1E3646,0xFF234556,0xFF295260,0xFF2F5E64,0xFF356A64},
+         new int[]{0xFF406A80,0xFF357173,0xFF3E7A66}, true, 0xFF4FC3D9, 0xFF64D2FF},
+        {"暖阳窗格", new int[]{0xFFF6E7CC,0xFFF2DCBC,0xFFF0D2B4,0xFFEDC6B2,0xFFE2B8AC},
+         new int[]{0xFFDDBA92,0xFFD8A98E,0xFFC49CA4}, false, 0xFFE0704F, 0xFFFF3B30},
+        {"石墨流光", new int[]{0xFF242A33,0xFF2A313C,0xFF313A47,0xFF394453,0xFF424F60},
+         new int[]{0xFF3A4658,0xFF304A4A,0xFF4C4456}, true, 0xFF8FB8D8, 0xFFFF9F0A},
     };
+    private static final int SKIN_BG_FIRST = 8;
     private static final int SKIN_CUSTOM = 6;       // photo background
     private static final int SKIN_CUSTOM_COLOR = 7; // swatch-picked colour
     private int skinIndex;
@@ -142,6 +159,9 @@ public class MainActivity extends Activity {
     private long pageAnimUntil;
     private long lastSelectAt;
     private int navPressGen;
+    private float navLensVel;      // px/s, for spring release
+    private long navLastMoveAt;
+    private int navSpringGen;
     private boolean pingInFlight;
     private boolean shotInFlight;
     private boolean stopDialogShowing;
@@ -163,6 +183,13 @@ public class MainActivity extends Activity {
     private static final String RELAY_VIDEO_URL = "";
     private TextView licenseView;
     private TextView pairHint;
+    private LinearLayout wizardCard;
+    private View permTitleView;
+    private View permCardView;
+    private final TextView[] wizardSteps = new TextView[4];
+    private TextView updateStatus;
+    private boolean updateBusy;
+    private boolean a11yReminderShown;
 
     private static int mixColor(int a, int b, float t) {
         int r = Math.round(Color.red(a) + (Color.red(b) - Color.red(a)) * t);
@@ -178,7 +205,7 @@ public class MainActivity extends Activity {
 
     private void applySkinPalette() {
         skinIndex = Store.getSkin(this);
-        if (skinIndex < 0 || skinIndex > SKIN_CUSTOM_COLOR) skinIndex = 0;
+        if (skinIndex < 0 || skinIndex >= SKINS.length) skinIndex = SKIN_BG_FIRST;
         customColor = Store.getCustomColor(this);
         if (skinIndex == SKIN_CUSTOM_COLOR && customColor == 0) skinIndex = 0;
         Object[] sk = SKINS[Math.min(skinIndex, SKINS.length - 1)];
@@ -472,6 +499,7 @@ public class MainActivity extends Activity {
         try { trimCache(); } catch (Throwable ignored) {}
         handler.removeCallbacks(refreshLoop);
         handler.postDelayed(refreshLoop, 2000);
+        try { FloatBall.sync(this, true); } catch (Throwable ignored) {}
     }
 
     @Override
@@ -485,6 +513,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        // Non-global ball hides when Palm leaves foreground.
+        try { FloatBall.sync(this, false); } catch (Throwable ignored) {}
         handler.removeCallbacks(refreshLoop);
         // Backgrounded mid-bounce, the animator can stall and the
         // page comes back stretched/stuck: settle before leaving.
@@ -649,12 +679,17 @@ public class MainActivity extends Activity {
             glow(canvas, paint, w * 0.02f, h * 0.04f, w * 1.05f, glows[0]);
             glow(canvas, paint, w * 1.05f, h * 0.50f, w * 1.0f, glows[1]);
             glow(canvas, paint, w * 0.05f, h * 1.0f, w * 1.05f, glows[2]);
+            if (skinIndex >= SKIN_BG_FIRST) {
+                BgArt.draw(canvas, w, h, skinIndex - SKIN_BG_FIRST);
+            }
         }
         // No diagonal light bands / grain in the backdrop: with a
         // large refraction bend their edges warp into stray bright
         // arcs inside every card/button (1.1.0 border-arc bug), and
         // grain read as dirt/speckles. Smooth gradient only; the
         // glass edge itself provides the reflection.
+        BgArt.drawPattern(canvas, w, h, Store.getBgPattern(this),
+                skinDark);
         paint.setShader(new LinearGradient(0, 0, 0, h * 0.35f,
                 0x0DFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
         canvas.drawRect(0, 0, w, h * 0.35f, paint);
@@ -885,6 +920,10 @@ public class MainActivity extends Activity {
     private LinearLayout buildHomePage() {
         LinearLayout col = pageColumn();
 
+        // Permission wizard (first run / anything missing)
+        wizardCard = buildWizardCard();
+        col.addView(wizardCard);
+
         // Status card
         col.addView(sectionTitle("状态"));
         LinearLayout status = cardContent();
@@ -897,7 +936,7 @@ public class MainActivity extends Activity {
         LinearLayout pairRow = new LinearLayout(this);
         pairRow.setOrientation(LinearLayout.HORIZONTAL);
         pairRow.setGravity(Gravity.CENTER_VERTICAL);
-        pairRow.setPadding(0, dp(12), 0, dp(4));
+        pairRow.setPadding(0, dp(8), 0, dp(2));
         LinearLayout pairTexts = new LinearLayout(this);
         pairTexts.setOrientation(LinearLayout.VERTICAL);
         pairTexts.addView(text("配对码", 16, INK, true));
@@ -917,8 +956,10 @@ public class MainActivity extends Activity {
         status.addView(pairRow);
         col.addView(Glass.card(this, status, 26));
 
-        // Permissions
-        col.addView(sectionTitle("权限"));
+        // Permissions (hidden while the wizard is showing the
+        // same four items -- no duplicate占屏)
+        permTitleView = sectionTitle("权限");
+        col.addView(permTitleView);
         LinearLayout perms = cardContent();
         perms.addView(permRow("a11y", "无障碍", "读控件、点按、滑动",
                 v -> safeStart(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), "打不开无障碍设置")));
@@ -934,7 +975,9 @@ public class MainActivity extends Activity {
         perms.addView(hairline());
         perms.addView(permRow("record", "录音", "内录与麦克风",
                 v -> onRecordRow()));
-        col.addView(Glass.card(this, perms, 26));
+        permCardView = Glass.card(this, perms, 26);
+        col.addView(permCardView);
+        syncPermVisibility();
 
         // Pairing -- written for first-time users, no jargon.
         col.addView(sectionTitle("连接 AI（第一次照着做就行）"));
@@ -972,6 +1015,9 @@ public class MainActivity extends Activity {
         pairBtns.addView(pasteBtn, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         pair.addView(pairBtns, wrapWidth());
+        pair.addView(spacer(1, dp(10)));
+        pair.addView(Glass.button(this, "显示配对二维码（AI 扫码自动填）",
+                v -> showPairQr()), wrapWidth());
         pairHint = text("", 12, SUB, false);
         pair.addView(spacer(1, dp(8)));
         pair.addView(pairHint);
@@ -1020,6 +1066,91 @@ public class MainActivity extends Activity {
         col.addView(Glass.card(this, safety, 26));
 
         return col;
+    }
+
+    /** Step-by-step permission wizard: each row opens the right
+     *  settings page; checks refresh automatically on return.
+     *  Hides itself once everything is on or the user skips. */
+    private LinearLayout buildWizardCard() {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.addView(sectionTitle("新手向导（开完自动打勾）"));
+        LinearLayout box = cardContent();
+        String[][] steps = {
+            {"① 无障碍", "看屏与操控，必须开"},
+            {"② Shizuku", "无 root 特权，先启动 Shizuku 再授权"},
+            {"③ 悬浮窗", "审批弹窗要用到"},
+            {"④ 文件访问", "读写手机存储"},
+        };
+        View.OnClickListener[] actions = {
+            v -> safeStart(new Intent(
+                    Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                    "打不开无障碍设置"),
+            v -> onShizukuRow(),
+            v -> openOverlaySettings(),
+            v -> onFilesRow(),
+        };
+        for (int i = 0; i < steps.length; i++) {
+            final int idx = i;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(10), 0, dp(10));
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            wizardSteps[i] = text("○ " + steps[i][0], 16, INK, true);
+            texts.addView(wizardSteps[i]);
+            texts.addView(text(steps[i][1], 12, SUB, false));
+            row.addView(texts, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            row.addView(text("去开启 ›", 14, skinAccent, true));
+            row.setClickable(true);
+            row.setOnClickListener(v -> {
+                if (rapid("wizard" + idx, 500)) return;
+                Glass.buzz(this);
+                actions[idx].onClick(v);
+            });
+            box.addView(row);
+            if (i < steps.length - 1) box.addView(hairline());
+        }
+        box.addView(spacer(1, dp(8)));
+        box.addView(Glass.button(this, "都开好了 / 先跳过", v -> {
+            Store.setWizardDone(this, true);
+            if (wizardCard != null) wizardCard.setVisibility(View.GONE);
+            syncPermVisibility();
+            toast("向导已收起，权限在下面「权限」里也能开");
+        }), wrapWidth());
+        wrap.addView(Glass.card(this, box, 26));
+        if (Store.isWizardDone(this)) wrap.setVisibility(View.GONE);
+        return wrap;
+    }
+
+    private void refreshWizard(boolean a11y, boolean shizuku,
+                               boolean overlay, boolean files) {
+        if (wizardCard == null || wizardSteps[0] == null) return;
+        boolean[] done = {a11y, shizuku, overlay, files};
+        String[] names = {"① 无障碍", "② Shizuku", "③ 悬浮窗", "④ 文件访问"};
+        boolean all = true;
+        for (int i = 0; i < 4; i++) {
+            wizardSteps[i].setText((done[i] ? "✓ " : "○ ") + names[i]);
+            wizardSteps[i].setTextColor(done[i] ? switchColor : INK);
+            if (!done[i]) all = false;
+        }
+        if (all && !Store.isWizardDone(this)) {
+            Store.setWizardDone(this, true);
+            wizardCard.setVisibility(View.GONE);
+            syncPermVisibility();
+            toast("权限全开，向导完成 ✓");
+        }
+    }
+
+    /** Permissions card only when wizard is gone (dedup). */
+    private void syncPermVisibility() {
+        boolean wizardShowing = wizardCard != null
+                && wizardCard.getVisibility() == View.VISIBLE;
+        int vis = wizardShowing ? View.GONE : View.VISIBLE;
+        if (permTitleView != null) permTitleView.setVisibility(vis);
+        if (permCardView != null) permCardView.setVisibility(vis);
     }
 
     /** Self-host relay tutorial (expandable, inside pairing card). */
@@ -1129,6 +1260,9 @@ public class MainActivity extends Activity {
         tools.addView(toolResult);
         col.addView(Glass.card(this, tools, 26));
 
+        col.addView(sectionTitle("悬浮球"));
+        col.addView(buildFloatCard());
+
         col.addView(sectionTitle("截图预览"));
         LinearLayout preview = cardContent();
         shotPreview = new ImageView(this);
@@ -1140,6 +1274,158 @@ public class MainActivity extends Activity {
         return col;
     }
 
+    // ---------------- Floating ball settings ----------------
+    private View floatToggleRow(String label, String desc,
+                                java.util.function.BooleanSupplier get,
+                                java.util.function.Consumer<Boolean> set) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(10), 0, dp(10));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(text(label, 16, INK, true));
+        texts.addView(text(desc, 12, SUB, false));
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView pill = text(get.getAsBoolean() ? "开" : "关", 13,
+                get.getAsBoolean() ? switchColor : SUB, true);
+        pill.setPadding(dp(14), dp(5), dp(14), dp(5));
+        pill.setContentDescription(label + "开关");
+        row.addView(pill);
+        row.setClickable(true);
+        row.setOnClickListener(v -> {
+            if (rapid("float:" + label, 400)) return;
+            Glass.buzz(this);
+            boolean now = !get.getAsBoolean();
+            set.accept(now);
+            pill.setText(now ? "开" : "关");
+            pill.setTextColor(now ? switchColor : SUB);
+            FloatBall.sync(this, true);
+        });
+        return row;
+    }
+
+    private View buildFloatCard() {
+        LinearLayout box = cardContent();
+        box.addView(text("按住说话松开预览，单击看状态/快捷急停，"
+                + "双击打开 Palm，可拖动贴边。", 13, SUB, false));
+        box.addView(floatToggleRow("悬浮球", "总开关：关掉后球不再显示",
+                () -> Store.isFloatOn(this), on -> {
+                    Store.setFloatOn(this, on);
+                    if (on && !Settings.canDrawOverlays(this)) {
+                        toast("先开悬浮窗权限，球才能显示");
+                        openOverlaySettings();
+                    }
+                }));
+        box.addView(hairline());
+        box.addView(floatToggleRow("全局悬浮球",
+                "开：关掉 Palm 球还在；关：只在 Palm 里显示",
+                () -> Store.isFloatGlobal(this),
+                on -> Store.setFloatGlobal(this, on)));
+        if (PalmA11y.instance == null) {
+            TextView warn = text("无障碍未开启，悬浮球不会带操控能力"
+                    + "（球上会有橙色 ! 角标）", 13, RED, true);
+            warn.setPadding(0, dp(8), 0, dp(2));
+            box.addView(warn);
+            box.addView(Glass.button(this, "去开启无障碍", v ->
+                    safeStart(new Intent(
+                            Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                            "打不开无障碍设置")), wrapWidth());
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            TextView warn = text("未授予麦克风权限，按住悬浮球无法收音",
+                    13, RED, true);
+            warn.setPadding(0, dp(8), 0, dp(2));
+            box.addView(warn);
+            box.addView(Glass.button(this, "去授权麦克风",
+                    v -> onRecordRow()), wrapWidth());
+        }
+        box.addView(spacer(1, dp(14)));
+        box.addView(text("造型", 13, SUB, true));
+        box.addView(spacer(1, dp(8)));
+        LinearLayout shapeRow = new LinearLayout(this);
+        shapeRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < FloatBall.SHAPES.length; i++) {
+            final int idx = i;
+            shapeRow.addView(Glass.button(this,
+                    (Store.getFloatShape(this) == idx ? "✓ " : "")
+                            + FloatBall.SHAPES[i],
+                    v -> rebuildForTheme(() -> {
+                        Store.setFloatShape(this, idx);
+                        FloatBall.sync(this, true);
+                    })),
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (i < FloatBall.SHAPES.length - 1) {
+                shapeRow.addView(spacer(dp(8), 1));
+            }
+        }
+        box.addView(shapeRow, wrapWidth());
+        box.addView(spacer(1, dp(14)));
+        final TextView sizeLabel = text("大小 " + Store.getFloatSize(this),
+                13, SUB, true);
+        box.addView(sizeLabel);
+        SeekBar sizeBar = new SeekBar(this);
+        sizeBar.setContentDescription("悬浮球大小");
+        sizeBar.setMax(44);
+        sizeBar.setProgress(Store.getFloatSize(this) - 44);
+        sizeBar.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int p,
+                    boolean fromUser) {
+                Store.setFloatSize(MainActivity.this, p + 44);
+                sizeLabel.setText("大小 " + (p + 44));
+                FloatBall.sync(MainActivity.this, true);
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) {}
+            @Override public void onStopTrackingTouch(SeekBar b) {}
+        });
+        box.addView(sizeBar, wrapWidth());
+        final TextView alphaLabel = text(
+                "透明度 " + Store.getFloatAlpha(this) + "%", 13, SUB, true);
+        box.addView(alphaLabel);
+        SeekBar alphaBar = new SeekBar(this);
+        alphaBar.setContentDescription("悬浮球透明度");
+        alphaBar.setMax(65);
+        alphaBar.setProgress(Store.getFloatAlpha(this) - 35);
+        alphaBar.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int p,
+                    boolean fromUser) {
+                Store.setFloatAlpha(MainActivity.this, p + 35);
+                alphaLabel.setText("透明度 " + (p + 35) + "%");
+                FloatBall.sync(MainActivity.this, true);
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) {}
+            @Override public void onStopTrackingTouch(SeekBar b) {}
+        });
+        box.addView(alphaBar, wrapWidth());
+        box.addView(spacer(1, dp(8)));
+        box.addView(text("颜色", 13, SUB, true));
+        box.addView(spacer(1, dp(8)));
+        LinearLayout colorRow = new LinearLayout(this);
+        colorRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < FloatBall.COLORS.length; i++) {
+            final int idx = i;
+            colorRow.addView(Glass.button(this,
+                    (Store.getFloatColor(this) == idx ? "✓ " : "")
+                            + FloatBall.COLOR_NAMES[i],
+                    v -> rebuildForTheme(() -> {
+                        Store.setFloatColor(this, idx);
+                        FloatBall.sync(this, true);
+                    }), FloatBall.COLORS[i], 0.55f, Color.WHITE),
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (i < FloatBall.COLORS.length - 1) {
+                colorRow.addView(spacer(dp(6), 1));
+            }
+        }
+        box.addView(colorRow, wrapWidth());
+        return Glass.card(this, box, 26);
+    }
+
     // ---------------- Mine ----------------
     private LinearLayout buildMinePage() {
         LinearLayout col = pageColumn();
@@ -1149,7 +1435,7 @@ public class MainActivity extends Activity {
         col.addView(buildDeveloperCard());
         col.addView(sectionTitle("关于"));
         LinearLayout about = cardContent();
-        about.addView(text("Palm 1.2.3", 17, INK, true));
+        about.addView(text("Palm 1.2.5", 17, INK, true));
         about.addView(spacer(1, dp(4)));
         about.addView(text("由主开发者 paomian143 自主开发：液态玻璃界面与"
                 + "远程操控核心均为自写实现，仅复用第三方库 Shizuku"
@@ -1230,6 +1516,95 @@ public class MainActivity extends Activity {
             box.addView(line);
             if (row == 0) box.addView(spacer(1, dp(8)));
         }
+        box.addView(spacer(1, dp(16)));
+        box.addView(text("内置背景（明暗层次多，玻璃折射最明显）",
+                13, SUB, true));
+        box.addView(spacer(1, dp(10)));
+        LinearLayout bgLine = new LinearLayout(this);
+        bgLine.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < BgArt.NAMES.length; i++) {
+            final int idx = SKIN_BG_FIRST + i;
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            ImageView thumb = new ImageView(this);
+            thumb.setImageBitmap(BgArt.thumbnail(i,
+                    (int[]) SKINS[idx][1], 180, 320));
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.setContentDescription("内置背景 " + BgArt.NAMES[i]);
+            GradientDrawable ring = new GradientDrawable();
+            ring.setCornerRadius(dp(14));
+            ring.setStroke(dp(3), skinIndex == idx
+                    ? skinAccent : Color.TRANSPARENT);
+            thumb.setBackground(ring);
+            thumb.setClipToOutline(true);
+            thumb.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override public void getOutline(View v,
+                        android.graphics.Outline outline) {
+                    outline.setRoundRect(0, 0, v.getWidth(),
+                            v.getHeight(), dp(14));
+                }
+            });
+            cell.addView(thumb, new LinearLayout.LayoutParams(
+                    dp(64), dp(112)));
+            TextView label = text((skinIndex == idx ? "✓ " : "")
+                    + BgArt.NAMES[i], 12,
+                    skinIndex == idx ? skinAccent : SUB,
+                    skinIndex == idx);
+            label.setGravity(Gravity.CENTER);
+            cell.addView(label);
+            cell.setClickable(true);
+            cell.setOnClickListener(v -> switchSkin(idx));
+            bgLine.addView(cell, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        box.addView(bgLine, wrapWidth());
+        box.addView(spacer(1, dp(16)));
+        box.addView(text("背景图案（叠在背景上，默认柔和不抢眼）",
+                13, SUB, true));
+        box.addView(spacer(1, dp(10)));
+        LinearLayout patLine = new LinearLayout(this);
+        patLine.setOrientation(LinearLayout.HORIZONTAL);
+        int curPattern = Store.getBgPattern(this);
+        int[] patStops = (int[]) SKINS[Math.min(skinIndex,
+                SKINS.length - 1)][1];
+        for (int i = 0; i < BgArt.PATTERNS.length; i++) {
+            final int pat = i;
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            ImageView thumb = new ImageView(this);
+            thumb.setImageBitmap(BgArt.patternThumbnail(i, patStops,
+                    skinDark, 120, 200));
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.setContentDescription("背景图案 " + BgArt.PATTERNS[i]);
+            GradientDrawable ring = new GradientDrawable();
+            ring.setCornerRadius(dp(10));
+            ring.setStroke(dp(3), curPattern == i
+                    ? skinAccent : Color.TRANSPARENT);
+            thumb.setBackground(ring);
+            thumb.setClipToOutline(true);
+            thumb.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override public void getOutline(View v,
+                        android.graphics.Outline outline) {
+                    outline.setRoundRect(0, 0, v.getWidth(),
+                            v.getHeight(), dp(10));
+                }
+            });
+            cell.addView(thumb, new LinearLayout.LayoutParams(
+                    dp(42), dp(68)));
+            TextView label = text(BgArt.PATTERNS[i], 10,
+                    curPattern == i ? skinAccent : SUB,
+                    curPattern == i);
+            label.setGravity(Gravity.CENTER);
+            cell.addView(label);
+            cell.setClickable(true);
+            cell.setOnClickListener(v -> rebuildForTheme(
+                    () -> Store.setBgPattern(this, pat)));
+            patLine.addView(cell, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        box.addView(patLine, wrapWidth());
         box.addView(spacer(1, dp(16)));
         box.addView(text("按钮 / 开关打开时的颜色（例如把绿色换成红色）",
                 13, SUB, true));
@@ -1711,6 +2086,11 @@ public class MainActivity extends Activity {
         dev.addView(infoRow("GitHub 仓库", "paomian143/Palm", v -> openUrl(
                 "https://github.com/paomian143/Palm")));
         dev.addView(hairline());
+        dev.addView(infoRow("检查更新", "当前 1.2.5", v -> checkUpdate()));
+        updateStatus = text("", 12, SUB, false);
+        updateStatus.setPadding(dp(2), dp(2), dp(2), dp(6));
+        dev.addView(updateStatus);
+        dev.addView(hairline());
         dev.addView(infoRow("开源许可证", "查看", v -> {
             if (licenseView != null) {
                 licenseView.setVisibility(
@@ -1732,6 +2112,9 @@ public class MainActivity extends Activity {
                 + "液态玻璃效果为自写 AGSL 实现，设计思路参考公开的"
                 + "液态玻璃视觉效果，未包含 AndroidLiquidGlass 等"
                 + "第三方玻璃库的代码。\n\n"
+                + "底部透镜弹簧动画思路参考 LiquidDock"
+                + "（allenyelger-hash，Apache-2.0），为自写实现、"
+                + "按三页签重新校准，未包含其代码。\n\n"
                 + "其余功能仅使用 Android 系统 API。",
                 13, INK, false);
         licenseView.setLineSpacing(0, 1.3f);
@@ -1832,13 +2215,18 @@ public class MainActivity extends Activity {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
                 navDragging = true;
+                navSpringGen++;
+                navLensVel = 0f;
+                navLastMoveAt = android.os.SystemClock.uptimeMillis();
                 navLastX = x;
                 navLens.animate().cancel();
                 navLens.setPress(1f, true);
                 // Long-press: after a short hold the lens wrinkles
                 // like pressed gel and swells a touch more.
                 handler.postDelayed(navWrinkleHold, 200);
-                navLens.animate().scaleX(1.05f).scaleY(1.03f)
+                // Press-lift: lens swells like a droplet picked up
+                // (3-tab calibration: wider slots, grow more).
+                navLens.animate().scaleX(1.13f).scaleY(1.10f)
                         .setDuration(170)
                         .setInterpolator(new OvershootInterpolator(1.6f))
                         .start();
@@ -1848,11 +2236,27 @@ public class MainActivity extends Activity {
             case MotionEvent.ACTION_MOVE: {
                 float dx = x - navLastX;
                 navLastX = x;
+                long nowMove = android.os.SystemClock.uptimeMillis();
+                long dtMs = Math.max(1, nowMove - navLastMoveAt);
+                navLastMoveAt = nowMove;
+                navLensVel = 0.65f * navLensVel
+                        + 0.35f * (dx * 1000f / dtMs);
                 moveLensTo(x);
-                // Velocity stretch: fast drag elongates the lens.
-                float stretch = 1.05f + Math.min(0.05f,
-                        Math.abs(dx) / dp(240));
+                // Area-preserving strain: faster drag stretches
+                // the lens wider and thinner, like pulled gel.
+                float strain = Math.min(0.16f,
+                        Math.abs(navLensVel) / dp(2600));
+                float stretch = 1.13f * (1f + strain);
                 navLens.setScaleX(stretch);
+                navLens.setScaleY(1.10f / (float) Math.sqrt(1f + strain));
+                // Switch page before release once the lens centre
+                // crosses a slot midpoint (LiquidDock-style).
+                int nearest = (int) clamp(Math.round(
+                        (navLens.getTranslationX() - navBaseX)
+                                / navSegW), 0, 2);
+                if (nearest != currentPage) {
+                    selectPage(nearest, true);
+                }
                 // Drag speed feeds the fold: faster = deeper wrinkle.
                 if (Math.abs(dx) > dp(6)) navLens.setWrinkle(
                         Math.min(1f, 0.45f + Math.abs(dx) / dp(60)), true);
@@ -1868,6 +2272,7 @@ public class MainActivity extends Activity {
                         (navLens.getTranslationX() - navBaseX) / navSegW), 0, 2);
                 if (index != currentPage) Glass.buzz(this);
                 selectPage(index, true);
+                springLensTo(navBaseX + index * navSegW, navLensVel);
                 navLens.animate().scaleX(1f).scaleY(1f)
                         .setDuration(420)
                         .setInterpolator(new OvershootInterpolator(1.2f))
@@ -1894,6 +2299,45 @@ public class MainActivity extends Activity {
             Glass.buzz(this);
         }
     };
+
+    /** Exact damped-spring lens travel (own implementation,
+     *  3-tab calibrated: omega 13.5 rad/s, zeta 0.72 -- one soft
+     *  overshoot, settles ~450ms; drag velocity carries over). */
+    private void springLensTo(float targetX, float velocity) {
+        if (navLens == null) return;
+        final int gen = ++navSpringGen;
+        final float[] pos = {navLens.getTranslationX()};
+        final float[] vel = {velocity};
+        final long[] last = {android.os.SystemClock.uptimeMillis()};
+        Runnable step = new Runnable() {
+            @Override public void run() {
+                if (gen != navSpringGen || navDragging
+                        || navLens == null) return;
+                long now = android.os.SystemClock.uptimeMillis();
+                float dt = Math.min(0.05f,
+                        Math.max(0.001f, (now - last[0]) / 1000f));
+                last[0] = now;
+                double omega = 13.5, zeta = 0.72;
+                double x0 = pos[0] - targetX, v0 = vel[0];
+                double wd = omega * Math.sqrt(1 - zeta * zeta);
+                double e = Math.exp(-zeta * omega * dt);
+                double cos = Math.cos(wd * dt), sin = Math.sin(wd * dt);
+                double b = (v0 + zeta * omega * x0) / wd;
+                double x1 = e * (x0 * cos + b * sin);
+                double v1 = e * ((b * wd - zeta * omega * x0) * cos
+                        - (x0 * wd + zeta * omega * b) * sin);
+                pos[0] = (float) (targetX + x1);
+                vel[0] = (float) v1;
+                navLens.setTranslationX(pos[0]);
+                if (Math.abs(x1) < 0.6 && Math.abs(v1) < 12) {
+                    navLens.setTranslationX(targetX);
+                    return;
+                }
+                handler.postDelayed(this, 16);
+            }
+        };
+        handler.post(step);
+    }
 
     private void moveLensTo(float fingerX) {
         // fingerX is in holder coords; lens layout left already sits
@@ -1935,13 +2379,9 @@ public class MainActivity extends Activity {
         int from = currentPage;
         currentPage = index;
         updateNavLabels();
-        if (navLens != null && navSegW > 0) {
+        if (navLens != null && navSegW > 0 && !navDragging) {
             navLens.animate().cancel();
-            navLens.animate()
-                    .translationX(navBaseX + index * navSegW)
-                    .setDuration(380)
-                    .setInterpolator(new OvershootInterpolator(0.9f))
-                    .start();
+            springLensTo(navBaseX + index * navSegW, 0f);
             if (!navDragging && from != index) {
                 // Tap: lens swells while travelling, then settles.
                 navLens.setPress(1f, true);
@@ -2200,7 +2640,8 @@ public class MainActivity extends Activity {
     private LinearLayout pageColumn() {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(18), dp(6), dp(18), dp(132));
+        col.setPadding(dp(18), dp(6), dp(18),
+                dp(84) + navBarHeight() + dp(40));
         return col;
     }
 
@@ -2508,15 +2949,14 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(10), 0, dp(10));
+        row.setPadding(0, dp(7), 0, dp(7));
         View d = dot(9, FAINT);
         statusDots.put(key, d);
         row.addView(d);
         row.addView(spacer(dp(12), 1));
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
-        texts.addView(text(label, 16, INK, true));
-        texts.addView(text(desc, 12, SUB, false));
+        texts.addView(text(label, 15, INK, true));
         row.addView(texts, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView value = text("—", 14, SUB, true);
@@ -2620,7 +3060,9 @@ public class MainActivity extends Activity {
             boolean now = !Store.getKill(this);
             Store.setKill(this, now);
             if (now) {
+                Store.setServiceWanted(this, false);
                 LinkService.stop(this);
+                PalmWidget.refreshAll(this);
                 toast("急停已打开，服务已断开");
             } else {
                 toast("急停已关闭，可重新启动服务");
@@ -2698,6 +3140,17 @@ public class MainActivity extends Activity {
         setPill("overlay", Settings.canDrawOverlays(this));
         setPill("record", checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 == PackageManager.PERMISSION_GRANTED);
+        refreshWizard(a11y, shizukuGranted,
+                Settings.canDrawOverlays(this), hasFilesAccess());
+        if (a11y) {
+            if (!Store.wasA11yOn(this)) Store.setA11yWasOn(this, true);
+            a11yReminderShown = false;
+        } else if (Store.wasA11yOn(this) && !a11yReminderShown
+                && !Store.getBaseUrl(this).isEmpty()) {
+            // Overlay update switched accessibility off: say so once.
+            a11yReminderShown = true;
+            toast("无障碍被系统关了，去主页向导第一步重新打开");
+        }
         updateKillUi(false);
         if (pairHint != null) {
             pairHint.setText(ws ? "✓ 已连上（顶部绿点「在线」）。"
@@ -2894,7 +3347,9 @@ public class MainActivity extends Activity {
             toast("已保存，但急停开着，服务未启动（关掉下面急停开关再点保存）");
             return;
         }
+        Store.setServiceWanted(this, true);
         LinkService.start(this);
+        PalmWidget.refreshAll(this);
         toast("已保存，正在连接…连上后顶部变绿点「在线」");
         handler.postDelayed(this::refreshStatus, 800);
         handler.postDelayed(this::refreshStatus, 2500);
@@ -2928,11 +3383,10 @@ public class MainActivity extends Activity {
             }
             if (!baseUrl.isEmpty()) Store.setBaseUrl(this, baseUrl);
             Store.setPhoneToken(this, token);
-            JSONObject json = new JSONObject();
-            json.put("baseUrl", baseUrl);
-            json.put("phoneToken", token);
-            json.put("pairCode", nullToEmpty(Store.getPairCode(this)));
-            copyText("palm-connection", json.toString());
+            // One-line string the AI side auto-parses (same payload
+            // as the pairing QR code).
+            copyText("palm-connection", Pair.encode(baseUrl, token,
+                    nullToEmpty(Store.getPairCode(this))));
             toast(baseUrl.isEmpty()
                     ? "已复制，但中继地址还是空的，先填地址再复制一次"
                     : "连接信息已复制，去 AI 那边粘贴就行");
@@ -2954,9 +3408,13 @@ public class MainActivity extends Activity {
                 toast("剪贴板是空的，先复制连接信息再点这里");
                 return;
             }
-            JSONObject json = new JSONObject(clip.toString().trim());
-            String baseUrl = json.optString("baseUrl", "").trim();
-            String token = json.optString("phoneToken", "").trim();
+            String[] parsed = Pair.decode(clip.toString());
+            if (parsed == null) {
+                toast("剪贴板里不是连接信息，检查复制的内容");
+                return;
+            }
+            String baseUrl = parsed[0];
+            String token = parsed[1];
             if (baseUrl.isEmpty() && token.isEmpty()) {
                 toast("剪贴板里不是连接信息，检查复制的内容");
                 return;
@@ -2974,6 +3432,120 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Pairing QR from the user's own filled-in config only. */
+    private void showPairQr() {
+        if (rapid("pairqr", 600)) return;
+        try {
+            String baseUrl = baseUrlInput != null
+                    && baseUrlInput.getText() != null
+                    ? baseUrlInput.getText().toString().trim() : "";
+            if (baseUrl.isEmpty()) baseUrl = nullToEmpty(Store.getBaseUrl(this));
+            if (!baseUrl.isEmpty() && !baseUrl.contains("://"))
+                baseUrl = "https://" + baseUrl;
+            String token = tokenInput != null
+                    && tokenInput.getText() != null
+                    ? tokenInput.getText().toString().trim() : "";
+            if (token.isEmpty()) token = Store.ensureToken(this);
+            if (baseUrl.isEmpty()) {
+                toast("先填中继地址，再显示二维码");
+                return;
+            }
+            String payload = Pair.encode(baseUrl, token,
+                    nullToEmpty(Store.getPairCode(this)));
+            Bitmap qr = Qr.toBitmap(payload, dp(260));
+            if (qr == null) {
+                toast("连接信息太长，二维码生成失败，用复制连接信息吧");
+                return;
+            }
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setGravity(Gravity.CENTER_HORIZONTAL);
+            box.setPadding(dp(20), dp(16), dp(20), dp(8));
+            ImageView img = new ImageView(this);
+            img.setImageBitmap(qr);
+            img.setContentDescription("配对二维码");
+            box.addView(img, new LinearLayout.LayoutParams(dp(260), dp(260)));
+            TextView hint = text("让 AI 那边扫这个码，自动填中继地址和钥匙。\n"
+                    + "二维码含你的钥匙，别发给不相干的人。",
+                    13, SUB, false);
+            hint.setGravity(Gravity.CENTER);
+            box.addView(hint);
+            AlertDialog dialog = new AlertDialog.Builder(this)
+                    .setTitle("配对二维码")
+                    .setView(box)
+                    .setPositiveButton("关闭", null)
+                    .show();
+            styleDialog(dialog);
+        } catch (Throwable t) {
+            toast("二维码生成失败：" + t.getMessage());
+        }
+    }
+
+    /** Check GitHub for a newer Palm; download + install in-app. */
+    private void checkUpdate() {
+        if (updateBusy) return;
+        updateBusy = true;
+        if (updateStatus != null) updateStatus.setText("正在检查更新…");
+        Update.check(this, (info, error) -> {
+            updateBusy = false;
+            if (isFinishing() || isDestroyed()) return;
+            int cur = Update.currentVersionCode(this);
+            String curName = Update.currentVersionName(this);
+            if (info == null) {
+                if (updateStatus != null) updateStatus.setText(
+                        "检查失败（网络？）：" + error);
+                toast("检查更新失败，稍后再试");
+                return;
+            }
+            if (info.versionCode <= cur) {
+                if (updateStatus != null) updateStatus.setText(
+                        "已是最新版 " + curName);
+                toast("已是最新版 " + curName);
+                return;
+            }
+            if (updateStatus != null) updateStatus.setText(
+                    "有新版 " + info.versionName + "（当前 " + curName + "）");
+            AlertDialog dialog = new AlertDialog.Builder(this)
+                    .setTitle("有新版 Palm " + info.versionName)
+                    .setMessage((info.notes == null || info.notes.isEmpty()
+                            ? "覆盖安装，配对和设置都保留。"
+                            : info.notes)
+                            + "\n\n现在下载安装？")
+                    .setNegativeButton("稍后", null)
+                    .setPositiveButton("下载安装", (d, w) -> downloadUpdate(info))
+                    .show();
+            styleDialog(dialog);
+        });
+    }
+
+    private void downloadUpdate(Update.Info info) {
+        if (updateBusy) return;
+        updateBusy = true;
+        if (updateStatus != null) updateStatus.setText("正在下载… 0%");
+        Update.download(this, info, new Update.DownloadCallback() {
+            @Override public void onProgress(int percent) {
+                if (updateStatus != null)
+                    updateStatus.setText("正在下载… " + percent + "%");
+            }
+            @Override public void onDone(java.io.File apk, String error) {
+                updateBusy = false;
+                if (apk == null) {
+                    if (updateStatus != null)
+                        updateStatus.setText("下载失败：" + error);
+                    toast("下载失败：" + error);
+                    return;
+                }
+                if (updateStatus != null)
+                    updateStatus.setText("下载完成，正在打开安装…");
+                if (!Update.install(MainActivity.this, apk)) {
+                    if (updateStatus != null) updateStatus.setText(
+                            "请先允许 Palm 安装应用，再点检查更新");
+                    toast("先在设置里允许安装，再回来点检查更新");
+                }
+            }
+        });
+    }
+
     private void confirmStopService() {
         if (isFinishing() || isDestroyed() || stopDialogShowing) return;
         stopDialogShowing = true;
@@ -2983,7 +3555,9 @@ public class MainActivity extends Activity {
                     .setMessage("远程连接会立即断开，直到你重新保存并连接。")
                     .setNegativeButton("取消", null)
                     .setPositiveButton("停止", (d, which) -> {
+                        Store.setServiceWanted(this, false);
                         LinkService.stop(this);
+                        PalmWidget.refreshAll(this);
                         toast("服务已停止");
                         handler.postDelayed(this::refreshStatus, 400);
                     })
