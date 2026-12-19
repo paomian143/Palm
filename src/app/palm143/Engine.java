@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class Engine {
 
-    public static final String VERSION = "1.2.5";
+    public static final String VERSION = "1.2.7";
 
     private static final int MAX_FILE_READ_BYTES = 2 * 1024 * 1024;
     private static final int MAX_SHELL_OUTPUT_CHARS = 64 * 1024;
@@ -83,6 +83,17 @@ public final class Engine {
                 }
                 case "status":
                     return status(app);
+                case "speed": {
+                    JSONObject r = ok();
+                    r.put("speed", Speed.describe());
+                    return r;
+                }
+                case "speed.prompt": {
+                    JSONObject r = ok();
+                    r.put("prompt", Speed.PROMPT);
+                    r.put("field", Speed.FIELD);
+                    return r;
+                }
                 case "sleep": {
                     long ms = clamp(args.optLong("ms", 0), 0, 120_000);
                     Thread.sleep(ms);
@@ -161,6 +172,7 @@ public final class Engine {
         r.put("voice_notes", Store.voiceNoteCount(app));
         r.put("float_ball", Store.isFloatOn(app));
         r.put("device_id", Store.getDeviceId(app));
+        r.put("speed", Speed.describe());
         return r;
     }
 
@@ -174,8 +186,12 @@ public final class Engine {
         }
         switch (tool) {
             case "a11y.tree": {
-                boolean compact = args.optBoolean("compact", false);
-                String since = args.optString("since_hash", "");
+                // 1.2.6 默认极速：不传参 = compact 增量。since_hash
+                // 没传时用服务端上次发出的 hash，屏幕没变只回
+                // unchanged；full:true / compact:false 强制全量。
+                boolean compact = Speed.treeCompact(args);
+                String since = Speed.treeSince(args,
+                        PalmA11y.lastTreeHash());
                 JSONObject tree = (compact && !since.isEmpty())
                         ? svc.treeSince(since) : svc.tree(compact);
                 if (tree.has("error")) {
@@ -201,6 +217,7 @@ public final class Engine {
             case "a11y.tap":
                 return tap(svc, args);
             case "a11y.swipe": {
+                String before = PalmA11y.lastTreeHash();
                 boolean done;
                 if (args.has("dir")) {
                     float[] v = dirVector(args.optString("dir", "up"));
@@ -219,7 +236,8 @@ public final class Engine {
                             (float) args.optDouble("fy2", 0.3),
                             args.optLong("ms", args.optLong("duration_ms", 300)));
                 }
-                return done ? ok() : fail("swipe_failed");
+                return done ? withPrefetch(svc, args, before, 300)
+                        : fail("swipe_failed");
             }
             case "a11y.scroll": {
                 // scroll down = 内容向下滚 = 手指上滑；其余方向同理取反。
@@ -233,36 +251,56 @@ public final class Engine {
                     default: finger = "up"; break;
                 }
                 float[] v = dirVector(finger);
+                String before = PalmA11y.lastTreeHash();
                 boolean done = svc.swipe(v[0], v[1], v[2], v[3],
                         args.optLong("ms", 300));
-                return done ? ok() : fail("scroll_failed");
+                return done ? withPrefetch(svc, args, before, 300)
+                        : fail("scroll_failed");
             }
             case "a11y.pinch": {
+                String before = PalmA11y.lastTreeHash();
                 boolean done = svc.pinch(
                         (float) args.optDouble("scale", 1.5),
                         (float) args.optDouble("fx", 0.5),
                         (float) args.optDouble("fy", 0.5));
-                return done ? ok() : fail("pinch_failed");
+                return done ? withPrefetch(svc, args, before, 300)
+                        : fail("pinch_failed");
             }
             case "a11y.two_finger_swipe": {
+                String before = PalmA11y.lastTreeHash();
                 boolean done = svc.twoFingerSwipe(args.optString("dir", "up"));
-                return done ? ok() : fail("two_finger_swipe_failed");
+                return done ? withPrefetch(svc, args, before, 300)
+                        : fail("two_finger_swipe_failed");
             }
             case "a11y.type": {
                 String text = args.optString("text", "");
-                return svc.type(text) ? ok() : fail("type_failed");
+                String before = PalmA11y.lastTreeHash();
+                return svc.type(text)
+                        ? withPrefetch(svc, args, before, 200)
+                        : fail("type_failed");
             }
-            case "a11y.back":
-                return svc.back() ? ok() : fail("back_failed");
-            case "a11y.home":
-                return svc.home() ? ok() : fail("home_failed");
+            case "a11y.back": {
+                String before = PalmA11y.lastTreeHash();
+                return svc.back()
+                        ? withPrefetch(svc, args, before, 450)
+                        : fail("back_failed");
+            }
+            case "a11y.home": {
+                String before = PalmA11y.lastTreeHash();
+                return svc.home()
+                        ? withPrefetch(svc, args, before, 450)
+                        : fail("home_failed");
+            }
             case "a11y.launch": {
                 String pkg = args.optString("package",
                         args.optString("pkg", ""));
                 if (pkg.isEmpty()) {
                     return fail("missing_package");
                 }
-                return svc.launch(pkg) ? ok() : fail("launch_failed");
+                String before = PalmA11y.lastTreeHash();
+                return svc.launch(pkg)
+                        ? withPrefetch(svc, args, before, 900)
+                        : fail("launch_failed");
             }
             case "a11y.wait": {
                 String text = args.optString("text", "");
@@ -273,6 +311,8 @@ public final class Engine {
                 r.put("found", found);
                 if (!found) {
                     r.put("error", "timeout");
+                } else {
+                    r.put("next_hints", PalmA11y.nextHints());
                 }
                 return r;
             }
@@ -287,11 +327,10 @@ public final class Engine {
             return fail("screenshot_failed");
         }
         try {
-            boolean fast = args.optBoolean("fast", false);
-            int maxWidth = (int) clamp(args.optLong("max_width",
-                    fast ? 540 : 720), 64, 4096);
-            int quality = (int) clamp(args.optLong("quality",
-                    fast ? 55 : 70), 10, 100);
+            // 1.2.6 默认 fast 档（540/q55）；fast:false 回 720/q70。
+            boolean fast = Speed.fast(args);
+            int maxWidth = Speed.seeMaxWidth(args);
+            int quality = Speed.seeQuality(args);
             Bitmap scaled = shot;
             if (shot.getWidth() > maxWidth) {
                 int h = Math.max(1, (int) ((long) shot.getHeight() * maxWidth
@@ -305,6 +344,8 @@ public final class Engine {
                     baos.toByteArray(), Base64.NO_WRAP));
             r.put("width", scaled.getWidth());
             r.put("height", scaled.getHeight());
+            r.put("fast", fast);
+            r.put("quality", quality);
             if (scaled != shot) {
                 scaled.recycle();
             }
@@ -315,7 +356,9 @@ public final class Engine {
     }
 
     private static JSONObject tap(PalmA11y svc, JSONObject args) throws Exception {
-        boolean fast = args.optBoolean("fast", false);
+        // 1.2.6 默认 fast 手势（30ms）+ prefetch 预读新屏。
+        boolean fast = Speed.fast(args);
+        String before = PalmA11y.lastTreeHash();
         boolean done;
         if (args.has("text") && !args.optString("text").isEmpty()) {
             done = svc.tapText(args.optString("text"));
@@ -332,34 +375,52 @@ public final class Engine {
         if (!done) {
             return fail("tap_failed");
         }
+        return withPrefetch(svc, args, before, fast ? 300 : 450);
+    }
+
+    /**
+     * 操作后预读新屏（1.2.6 默认开，prefetch:false 关）：先立即读
+     * 一次 tree，hash 已变就直接带 lines+hash+next_hints 返回；
+     * 没变再 30ms 轮询到 capMs。最终没变只回 unchanged+hash+
+     * next_hints（增量，不重复发 lines）。只读，绝不擅自执行下一步。
+     */
+    private static JSONObject withPrefetch(PalmA11y svc, JSONObject args,
+            String beforeHash, long capMs) throws Exception {
         JSONObject r = ok();
-        if (args.optBoolean("tree", false)
-                || args.optBoolean("prefetch", false)) {
-            // Prefetch the new screen: poll the tree hash every
-            // 30ms and return as soon as it changes (was a fixed
-            // 350ms sleep), cap 450ms. Read-only -- prefetch never
-            // executes the next action by itself.
-            String before = PalmA11y.lastTreeHash();
-            JSONObject tree = null;
-            long deadline = System.currentTimeMillis()
-                    + (fast ? 300 : 450);
-            while (true) {
-                Thread.sleep(30);
-                tree = svc.tree(true);
-                if (tree.has("error")
-                        || !tree.optString("hash").equals(before)
-                        || System.currentTimeMillis() >= deadline) {
-                    break;
-                }
-            }
-            if (tree != null && !tree.has("error")) {
-                r.put("lines", tree.optJSONArray("lines"));
-                r.put("hash", tree.optString("hash"));
-                r.put("next_hints", PalmA11y.nextHints());
-                r.put("prefetched", true);
-            }
+        if (!Speed.prefetch(args)) {
+            return r;
         }
+        mergePrefetch(r, svc, beforeHash, capMs);
         return r;
+    }
+
+    private static void mergePrefetch(JSONObject r, PalmA11y svc,
+            String beforeHash, long capMs) throws Exception {
+        if (svc == null) {
+            return;
+        }
+        String before = beforeHash == null ? "" : beforeHash;
+        JSONObject tree = svc.tree(true);
+        long deadline = System.currentTimeMillis() + capMs;
+        while (!tree.has("error")
+                && !before.isEmpty()
+                && tree.optString("hash").equals(before)
+                && System.currentTimeMillis() < deadline) {
+            Thread.sleep(30);
+            tree = svc.tree(true);
+        }
+        if (tree.has("error")) {
+            return;
+        }
+        String hash = tree.optString("hash");
+        if (!before.isEmpty() && hash.equals(before)) {
+            r.put("unchanged", true);
+        } else {
+            r.put("lines", tree.optJSONArray("lines"));
+        }
+        r.put("hash", hash);
+        r.put("next_hints", PalmA11y.nextHints());
+        r.put("prefetched", true);
     }
 
     /** 方向 -> 手指起止比例坐标 {fx1,fy1,fx2,fy2}。 */
@@ -377,13 +438,15 @@ public final class Engine {
     // ----------------------------------------------------------------- batch
 
     /**
-     * batch{steps:[{tool,args}...], approve_once}
-     * 外层已在 execute() 审批过一次；approve_once=true 时靠那次批准的
-     * 24h 信任让内层普通步骤免弹，false 时同样逐条过 Guard
-     * （信任有效期内效果相同，区别只在语义标注）。
-     * 每步执行前查 kill + Guard，任一步 ok=false 立即停。
+     * batch{steps:[{tool,args}...]}：1.2.6 默认 approve_once +
+     * 整批结束预读一次。外层已在 execute() 审批过一次，批准产生
+     * 24h 信任，内层普通步骤免弹（破坏性步仍逐次审批）；
+     * 内层默认不逐step prefetch（省等待与体积，step 显式
+     * prefetch:true 除外），整批成功后把新屏
+     * lines/hash/next_hints 带在结果顶层。任一步失败立即停。
      */
     private static JSONObject batch(Context app, JSONObject args) throws Exception {
+        String before = PalmA11y.lastTreeHash();
         JSONArray steps = args.optJSONArray("steps");
         if (steps == null) {
             return fail("missing_steps");
@@ -393,7 +456,7 @@ public final class Engine {
             JSONObject step = steps.optJSONObject(i);
             if (step == null) {
                 results.put(fail("bad_step"));
-                return batchResult(false, results);
+                return batchResult(false, results, args, null);
             }
             String tool = step.optString("tool", step.optString("name", ""));
             JSONObject stepArgs = step.optJSONObject("args");
@@ -411,10 +474,10 @@ public final class Engine {
             JSONObject r = runStep(app, tool, stepArgs);
             results.put(r);
             if (!r.optBoolean("ok", false)) {
-                return batchResult(false, results);
+                return batchResult(false, results, args, null);
             }
         }
-        return batchResult(true, results);
+        return batchResult(true, results, args, before);
     }
 
     /**
@@ -424,6 +487,7 @@ public final class Engine {
      * 审批/kill/出错停规则与 batch 一致。
      */
     private static JSONObject macro(Context app, JSONObject args) throws Exception {
+        String before = PalmA11y.lastTreeHash();
         JSONArray steps = args.optJSONArray("steps");
         if (steps == null) {
             return fail("missing_steps");
@@ -491,15 +555,15 @@ public final class Engine {
                 }
             } else {
                 results.put(fail("bad_step"));
-                return batchResult(false, results);
+                return batchResult(false, results, args, null);
             }
             JSONObject r = runStep(app, tool, stepArgs);
             results.put(r);
             if (!r.optBoolean("ok", false)) {
-                return batchResult(false, results);
+                return batchResult(false, results, args, null);
             }
         }
-        return batchResult(true, results);
+        return batchResult(true, results, args, before);
     }
 
     /** batch/macro 单步：kill 检查 + Guard 逐条审批 + 分发（禁止嵌套 batch）。 */
@@ -516,14 +580,29 @@ public final class Engine {
         if (!Guard.approve(app, tool, args)) {
             return fail(Store.isKill(app) ? "killed" : "denied");
         }
-        return dispatch(app, tool, args);
+        // 内层默认不预读：整批结束预读一次即可（见 batchResult）。
+        JSONObject stepArgs = args;
+        if (tool.startsWith("a11y.") && !args.has("prefetch")
+                && !args.has("tree")) {
+            try {
+                stepArgs = new JSONObject(args.toString());
+                stepArgs.put("prefetch", false);
+            } catch (Throwable ignored) {
+                stepArgs = args;
+            }
+        }
+        return dispatch(app, tool, stepArgs);
     }
 
-    private static JSONObject batchResult(boolean allOk, JSONArray results)
-            throws Exception {
+    private static JSONObject batchResult(boolean allOk, JSONArray results,
+            JSONObject args, String beforeHash) throws Exception {
         JSONObject r = new JSONObject();
         r.put("ok", allOk);
+        r.put("approve_once", Speed.approveOnce(args));
         r.put("results", results);
+        if (allOk && Speed.prefetch(args)) {
+            mergePrefetch(r, PalmA11y.instance, beforeHash, 450);
+        }
         r.put("completed", allOk ? results.length()
                 : Math.max(0, results.length() - 1));
         if (!allOk) {

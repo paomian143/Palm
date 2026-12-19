@@ -58,6 +58,8 @@ public final class Guard {
         READ_ONLY.add("screen.next");
         READ_ONLY.add("voice.next");
         READ_ONLY.add("voice.count");
+        READ_ONLY.add("speed");
+        READ_ONLY.add("speed.prompt");
     }
 
     /** shell 命令里的 rm（独立词，避免误伤 "confirm" 之类）。 */

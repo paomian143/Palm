@@ -457,6 +457,68 @@ public final class Store {
         }
     }
 
+    // ---------------------------------------------------- 内置 AI 配置
+    // API Key 本身不在这里：AiAgent 用 Android Keystore 加密后
+    // 单独存密文，这里只存预设/地址/模型/步数等非敏感配置。
+
+    public static String getAiPreset(Context ctx) {
+        String v = safeString(ctx, "aiPreset");
+        return v.isEmpty() ? "deepseek" : v;
+    }
+
+    public static void setAiPreset(Context ctx, String id) {
+        prefs(ctx).edit().putString("aiPreset",
+                id == null ? "deepseek" : id).apply();
+    }
+
+    public static String getAiBaseUrl(Context ctx) {
+        return safeString(ctx, "aiBaseUrl");
+    }
+
+    public static void setAiBaseUrl(Context ctx, String url) {
+        prefs(ctx).edit().putString("aiBaseUrl",
+                url == null ? "" : url.trim()).apply();
+    }
+
+    public static String getAiModel(Context ctx) {
+        return safeString(ctx, "aiModel");
+    }
+
+    public static void setAiModel(Context ctx, String model) {
+        prefs(ctx).edit().putString("aiModel",
+                model == null ? "" : model.trim()).apply();
+    }
+
+    public static int getAiMaxSteps(Context ctx) {
+        return AiAgent.clampSteps(safeInt(ctx, "aiMaxSteps", 0));
+    }
+
+    public static void setAiMaxSteps(Context ctx, int steps) {
+        prefs(ctx).edit().putInt("aiMaxSteps",
+                AiAgent.clampSteps(steps)).apply();
+    }
+
+    public static boolean isAiVision(Context ctx) {
+        return safeBoolean(ctx, "aiVision");
+    }
+
+    public static void setAiVision(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean("aiVision", on).apply();
+    }
+
+    /** 高刷新率（120/144Hz）默认开，用户可在「我的」关。 */
+    public static boolean isHighRefresh(Context ctx) {
+        try {
+            return prefs(ctx).getBoolean("highRefresh", true);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    public static void setHighRefresh(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean("highRefresh", on).apply();
+    }
+
     // ------------------------------------------------------------------ utils
 
     private static String randomHex(int byteCount) {

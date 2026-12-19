@@ -330,14 +330,15 @@ public class FloatBall extends Service {
         row.addView(panelButton(kill ? "解除急停" : "快捷急停", v -> {
             boolean now = !Store.isKill(this);
             Store.setKill(this, now);
-            if (now) {
-                Store.setServiceWanted(this, false);
-                LinkService.stop(this);
-                PalmWidget.refreshAll(this);
-                toast("急停已打开");
-            } else {
-                toast("急停已解除");
+            // 1.2.7: 急停只拒绝指令，不断连接、不停前台服务。
+            // 旧版停服务后解除不重启，且进程被系统回收导致
+            // 软件直接关闭、悬浮球消失。现在解除即恢复。
+            if (!now) {
+                Store.setServiceWanted(this, true);
+                try { LinkService.start(this); } catch (Throwable ignored) {}
             }
+            PalmWidget.refreshAll(this);
+            toast(now ? "急停已打开，AI 不能操作" : "急停已解除");
             hidePanel();
             if (ball != null) ball.invalidate();
         }), new LinearLayout.LayoutParams(0,

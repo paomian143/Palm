@@ -107,10 +107,12 @@ public class LinkService extends Service {
         if (intent != null && ACTION_KILL.equals(intent.getAction())) {
             // Notification emergency-stop button.
             Store.setKill(this, true);
-            Store.setServiceWanted(this, false);
-            stop(this);
             PalmWidget.refreshAll(this);
-            return START_NOT_STICKY;
+            // 1.2.7: 急停不断连接，服务保持，解除即恢复。
+            running = true;
+            try { startForegroundCompat(); } catch (Throwable ignored) {}
+            try { ensureWorker(); } catch (Throwable ignored) {}
+            return START_STICKY;
         }
         running = true;
         // After an overlay update the system may restart this sticky

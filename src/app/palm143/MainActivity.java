@@ -439,6 +439,14 @@ public class MainActivity extends Activity {
 
     private TextView toolResult;
     private ImageView shotPreview;
+    private EditText aiBaseInput;
+    private EditText aiModelInput;
+    private EditText aiKeyInput;
+    private EditText aiTaskInput;
+    private EditText aiStepsInput;
+    private TextView aiNoteView;
+    private TextView aiLogView;
+    private final Map<String, TextView> aiChipLabels = new HashMap<>();
 
     private final Runnable refreshLoop = new Runnable() {
         @Override
@@ -500,6 +508,7 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(refreshLoop);
         handler.postDelayed(refreshLoop, 2000);
         try { FloatBall.sync(this, true); } catch (Throwable ignored) {}
+        try { requestHighRefreshRate(); } catch (Throwable ignored) {}
     }
 
     @Override
@@ -526,31 +535,68 @@ public class MainActivity extends Activity {
         super.onPause();
     }
 
-    /** Ask the panel for 120 Hz (mode id when available + rate hint). */
+    private float appliedRefreshRate = 60f;
+
+    /**
+     * 高帧（默认开，「我的」可关）：选设备支持的最高刷新率模式
+     * （同分辨率下 90/120/144Hz 取最高，不降分辨率），
+     * preferredDisplayModeId + preferredRefreshRate 双请求。
+     * 关时恢复系统默认（0 = 不指定）。
+     */
     private void requestHighRefreshRate() {
         try {
             Window window = getWindow();
+            if (window == null) return;
             WindowManager.LayoutParams attrs = window.getAttributes();
-            attrs.preferredRefreshRate = 120f;
+            if (!Store.isHighRefresh(this)) {
+                attrs.preferredRefreshRate = 0f;
+                attrs.preferredDisplayModeId = 0;
+                appliedRefreshRate = 60f;
+                window.setAttributes(attrs);
+                return;
+            }
+            float bestRate = 60f;
             Display display = getWindowManager().getDefaultDisplay();
             if (display != null) {
                 Display.Mode current = display.getMode();
                 Display.Mode best = null;
                 for (Display.Mode mode : display.getSupportedModes()) {
-                    if (mode.getPhysicalWidth() == current.getPhysicalWidth()
-                            && mode.getPhysicalHeight() == current.getPhysicalHeight()
-                            && mode.getRefreshRate() >= 119f
+                    if (mode.getPhysicalWidth()
+                                    == current.getPhysicalWidth()
+                            && mode.getPhysicalHeight()
+                                    == current.getPhysicalHeight()
                             && (best == null
-                                || mode.getRefreshRate() > best.getRefreshRate())) {
+                                || mode.getRefreshRate()
+                                        > best.getRefreshRate())) {
                         best = mode;
                     }
                 }
-                if (best != null) attrs.preferredDisplayModeId = best.getModeId();
+                if (best != null) {
+                    attrs.preferredDisplayModeId = best.getModeId();
+                    bestRate = best.getRefreshRate();
+                }
             }
+            attrs.preferredRefreshRate = bestRate;
+            appliedRefreshRate = bestRate;
             window.setAttributes(attrs);
         } catch (Throwable ignored) {
             // Refresh-rate request is best-effort.
         }
+    }
+
+    /** 当前帧间隔 ms：弹簧/弹性动画按实际帧率走，不锁 60fps。 */
+    private long frameIntervalMs() {
+        float rate = appliedRefreshRate;
+        try {
+            Display display = getWindowManager().getDefaultDisplay();
+            if (display != null) {
+                float r = display.getRefreshRate();
+                if (r > 30f) rate = Math.max(rate, r);
+            }
+        } catch (Throwable ignored) {
+        }
+        long ms = Math.round(1000f / Math.max(30f, rate));
+        return Math.max(7L, Math.min(17L, ms));
     }
 
     private void setupWindow() {
@@ -927,33 +973,12 @@ public class MainActivity extends Activity {
         // Status card
         col.addView(sectionTitle("状态"));
         LinearLayout status = cardContent();
-        status.addView(statusRow("service", "连接服务", "中继长连接"));
+        status.addView(statusRow("service", "连接", "AI 能不能连上"));
         status.addView(hairline());
-        status.addView(statusRow("a11y", "无障碍服务", "看屏与操控"));
+        status.addView(statusRow("a11y", "无障碍", "看屏与操控，点这里去开"));
         status.addView(hairline());
-        status.addView(statusRow("shizuku", "Shizuku", "特权 shell 通道"));
+        status.addView(statusRow("shizuku", "Shizuku", "不用 root 的特权"));
         status.addView(hairline());
-        LinearLayout pairRow = new LinearLayout(this);
-        pairRow.setOrientation(LinearLayout.HORIZONTAL);
-        pairRow.setGravity(Gravity.CENTER_VERTICAL);
-        pairRow.setPadding(0, dp(8), 0, dp(2));
-        LinearLayout pairTexts = new LinearLayout(this);
-        pairTexts.setOrientation(LinearLayout.VERTICAL);
-        pairTexts.addView(text("配对码", 16, INK, true));
-        pairTexts.addView(text("点按复制", 12, SUB, false));
-        pairRow.addView(pairTexts, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        pairCodeView = text("------", 24, INK, true);
-        pairCodeView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        pairCodeView.setLetterSpacing(0.18f);
-        pairRow.addView(pairCodeView);
-        pairRow.setOnClickListener(v -> {
-            if (rapid("paircode", 500)) return;
-            Glass.buzz(this);
-            copyText("palm-pair-code", pairCodeView.getText().toString());
-            toast("配对码已复制");
-        });
-        status.addView(pairRow);
         col.addView(Glass.card(this, status, 26));
 
         // Permissions (hidden while the wizard is showing the
@@ -980,18 +1005,16 @@ public class MainActivity extends Activity {
         syncPermVisibility();
 
         // Pairing -- written for first-time users, no jargon.
-        col.addView(sectionTitle("连接 AI（第一次照着做就行）"));
+        col.addView(sectionTitle("连接 AI"));
         LinearLayout pair = cardContent();
-        pair.addView(text("让 AI 能操作这台手机，只需三步：", 15, INK, true));
+        pair.addView(text("三步连上：", 15, INK, true));
         pair.addView(spacer(1, dp(8)));
-        pair.addView(text("① 把中继地址填进下面（https:// 开头的那串，"
-                + "是给你 Palm 的人或教程给你的地址；没有就先向他要）", 13, SUB, false));
+        pair.addView(text("① 填中继地址（https:// 开头那串；没有就点下面教程自己建）", 13, SUB, false));
         pair.addView(spacer(1, dp(4)));
-        pair.addView(text("② 点「保存并连接」——手机钥匙会自动生成，不用你想、不用记",
+        pair.addView(text("② 点「保存并连接」（钥匙自动生成，不用记）",
                 13, SUB, false));
         pair.addView(spacer(1, dp(4)));
-        pair.addView(text("③ 点「复制连接信息」，把复制的内容发给 AI 那边粘贴。"
-                + "连上后，页面顶部会变绿点「在线」", 13, SUB, false));
+        pair.addView(text("③ 点「复制连接信息」，发给 AI。顶部变绿就是连上了", 13, SUB, false));
         pair.addView(spacer(1, dp(14)));
         pair.addView(text("中继地址", 13, SUB, true));
         pair.addView(spacer(1, dp(6)));
@@ -1009,45 +1032,14 @@ public class MainActivity extends Activity {
                 v -> copyConnectionJson());
         pairBtns.addView(copyBtn, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        pairBtns.addView(spacer(dp(10), 1));
-        View pasteBtn = Glass.button(this, "粘贴连接信息一键填",
-                v -> pasteConnection());
-        pairBtns.addView(pasteBtn, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         pair.addView(pairBtns, wrapWidth());
-        pair.addView(spacer(1, dp(10)));
-        pair.addView(Glass.button(this, "显示配对二维码（AI 扫码自动填）",
-                v -> showPairQr()), wrapWidth());
         pairHint = text("", 12, SUB, false);
         pair.addView(spacer(1, dp(8)));
         pair.addView(pairHint);
-        pair.addView(spacer(1, dp(10)));
-        pair.addView(buildRelayTutorial(), wrapWidth());
-        final LinearLayout advanced = new LinearLayout(this);
-        advanced.setOrientation(LinearLayout.VERTICAL);
-        advanced.setVisibility(View.GONE);
-        advanced.addView(spacer(1, dp(10)));
-        advanced.addView(text("手机钥匙（自动生成，一般不用看；"
-                + "换新钥匙后要重新复制连接信息给 AI）", 13, SUB, true));
-        advanced.addView(spacer(1, dp(6)));
-        tokenInput = input("保存时会自动生成",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        tokenInput.setTypeface(Typeface.MONOSPACE);
-        tokenInput.setText(nullToEmpty(Store.getPhoneToken(this)));
-        advanced.addView(glassWrap(tokenInput), wrapWidth());
-        advanced.addView(spacer(1, dp(10)));
-        advanced.addView(Glass.button(this, "换一把新钥匙", v -> {
-            tokenInput.setText(generateToken());
-            toast("已换新钥匙，记得点保存并连接，再复制连接信息给 AI");
-        }), wrapWidth());
-        pair.addView(Glass.button(this, "高级设置（一般不用打开）", v ->
-                advanced.setVisibility(advanced.getVisibility() == View.VISIBLE
-                        ? View.GONE : View.VISIBLE)), wrapWidth());
-        pair.addView(advanced, wrapWidth());
         col.addView(Glass.card(this, pair, 26));
 
         // Safety
-        col.addView(sectionTitle("安全"));
+        col.addView(sectionTitle("急停"));
         LinearLayout safety = cardContent();
         LinearLayout killRow = new LinearLayout(this);
         killRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1055,14 +1047,11 @@ public class MainActivity extends Activity {
         LinearLayout killTexts = new LinearLayout(this);
         killTexts.setOrientation(LinearLayout.VERTICAL);
         killTexts.addView(text("急停开关", 16, INK, true));
-        killTexts.addView(text("打开后立即断开并拒绝一切远程指令", 12, SUB, false));
+        killTexts.addView(text("打开后 AI 立刻不能操作，关掉就恢复", 12, SUB, false));
         killRow.addView(killTexts, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         killRow.addView(buildKillSwitch());
         safety.addView(killRow);
-        safety.addView(spacer(1, dp(14)));
-        safety.addView(Glass.button(this, "停止服务", v -> confirmStopService(),
-                RED, 0.16f, RED), wrapWidth());
         col.addView(Glass.card(this, safety, 26));
 
         return col;
@@ -1144,11 +1133,13 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Permissions card only when wizard is gone (dedup). */
+    /** 1.2.7 首页精简：权限卡只在向导没完成时露面，
+     *  全开后首页不再重复列权限（状态行可点去开）。 */
     private void syncPermVisibility() {
         boolean wizardShowing = wizardCard != null
                 && wizardCard.getVisibility() == View.VISIBLE;
-        int vis = wizardShowing ? View.GONE : View.VISIBLE;
+        int vis = (!wizardShowing && !Store.isWizardDone(this))
+                ? View.VISIBLE : View.GONE;
         if (permTitleView != null) permTitleView.setVisibility(vis);
         if (permCardView != null) permCardView.setVisibility(vis);
     }
@@ -1227,6 +1218,55 @@ public class MainActivity extends Activity {
         return wrap;
     }
 
+
+    /** 1.2.7: 首页精简后挪到「我的」的次要入口。 */
+    private View buildMoreCard() {
+        LinearLayout box = cardContent();
+        box.addView(Glass.button(this, "粘贴连接信息一键填",
+                v -> pasteConnection()), wrapWidth());
+        box.addView(spacer(1, dp(10)));
+        box.addView(spacer(1, dp(10)));
+        box.addView(Glass.button(this, "配对二维码",
+                v -> showPairQr()), wrapWidth());
+        box.addView(spacer(1, dp(10)));
+        box.addView(text("默认极速已写死进软件：AI 不用传提速参数，"
+                + "读屏增量、截图快速档、操作预读、审批一次信任默认全开。",
+                13, SUB, false));
+        box.addView(spacer(1, dp(8)));
+        box.addView(Glass.button(this, "复制提速提示词",
+                v -> {
+                    copyText("palm-speed-prompt", Speed.PROMPT);
+                    toast("提速提示词已复制，发给 AI 那边就行");
+                }), wrapWidth());
+        box.addView(spacer(1, dp(10)));
+        box.addView(buildRelayTutorial(), wrapWidth());
+        final LinearLayout advanced = new LinearLayout(this);
+        advanced.setOrientation(LinearLayout.VERTICAL);
+        advanced.setVisibility(View.GONE);
+        advanced.addView(spacer(1, dp(10)));
+        advanced.addView(text("手机钥匙（自动生成，一般不用看；"
+                + "换新钥匙后要重新复制连接信息给 AI）", 13, SUB, true));
+        advanced.addView(spacer(1, dp(6)));
+        tokenInput = input("保存时会自动生成",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        tokenInput.setTypeface(Typeface.MONOSPACE);
+        tokenInput.setText(nullToEmpty(Store.getPhoneToken(this)));
+        advanced.addView(glassWrap(tokenInput), wrapWidth());
+        advanced.addView(spacer(1, dp(10)));
+        advanced.addView(Glass.button(this, "换一把新钥匙", v -> {
+            tokenInput.setText(generateToken());
+            toast("已换新钥匙，记得点保存并连接，再复制连接信息给 AI");
+        }), wrapWidth());
+        box.addView(Glass.button(this, "高级设置", v ->
+                advanced.setVisibility(advanced.getVisibility() == View.VISIBLE
+                        ? View.GONE : View.VISIBLE)), wrapWidth());
+        box.addView(advanced, wrapWidth());
+        box.addView(spacer(1, dp(10)));
+        box.addView(Glass.button(this, "停止服务", v -> confirmStopService(),
+                RED, 0.16f, RED), wrapWidth());
+        return Glass.card(this, box, 26);
+    }
+
     // ---------------- Tools ----------------
     private LinearLayout buildToolsPage() {
         LinearLayout col = pageColumn();
@@ -1259,6 +1299,9 @@ public class MainActivity extends Activity {
         toolResult = text("结果会显示在这里", 13, SUB, false);
         tools.addView(toolResult);
         col.addView(Glass.card(this, tools, 26));
+
+        col.addView(sectionTitle("内置 AI（DeepSeek 等纯聊天模型也能操作手机）"));
+        col.addView(buildAiCard());
 
         col.addView(sectionTitle("悬浮球"));
         col.addView(buildFloatCard());
@@ -1304,6 +1347,283 @@ public class MainActivity extends Activity {
             FloatBall.sync(this, true);
         });
         return row;
+    }
+
+
+    // ---------------- Built-in AI agent (1.2.6) ----------------
+    private View buildAiCard() {
+        LinearLayout box = cardContent();
+        box.addView(text("填一个大模型的 API Key，Palm 内置智能体"
+                + "循环看屏→决策→执行，纯聊天模型也能操作手机。"
+                + "Key 用系统钥匙串加密存本地，不上传、不进日志；"
+                + "不填 Key 不影响中继模式。", 13, SUB, false));
+        box.addView(spacer(1, dp(12)));
+        box.addView(text("选一家（地址/模型自动填好，都能改）",
+                13, SUB, true));
+        box.addView(spacer(1, dp(8)));
+        aiChipLabels.clear();
+        String current = Store.getAiPreset(this);
+        LinearLayout row = null;
+        for (int i = 0; i < AiAgent.PRESETS.length; i++) {
+            if (i % 3 == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                box.addView(row, wrapWidth());
+                box.addView(spacer(1, dp(8)));
+            }
+            final AiAgent.Preset preset = AiAgent.PRESETS[i];
+            View chip = Glass.button(this,
+                    (preset.id.equals(current) ? "✓ " : "")
+                            + preset.name,
+                    v -> selectAiPreset(preset));
+            if (chip instanceof ViewGroup
+                    && ((ViewGroup) chip).getChildCount() > 0
+                    && ((ViewGroup) chip).getChildAt(0)
+                            instanceof TextView) {
+                aiChipLabels.put(preset.id,
+                        (TextView) ((ViewGroup) chip).getChildAt(0));
+            }
+            row.addView(chip, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (i % 3 != 2) {
+                row.addView(spacer(dp(8), 1));
+            }
+        }
+        aiNoteView = text(AiAgent.presetById(current).note, 12, SUB,
+                false);
+        box.addView(aiNoteView);
+        box.addView(spacer(1, dp(10)));
+        box.addView(text("接口地址（OpenAI 兼容）", 13, SUB, true));
+        box.addView(spacer(1, dp(6)));
+        aiBaseInput = input("https://api.deepseek.com/v1",
+                InputType.TYPE_CLASS_TEXT
+                        | InputType.TYPE_TEXT_VARIATION_URI);
+        String savedBase = Store.getAiBaseUrl(this);
+        aiBaseInput.setText(savedBase.isEmpty()
+                ? AiAgent.presetById(current).baseUrl : savedBase);
+        box.addView(glassWrap(aiBaseInput), wrapWidth());
+        box.addView(spacer(1, dp(10)));
+        box.addView(text("模型", 13, SUB, true));
+        box.addView(spacer(1, dp(6)));
+        aiModelInput = input("deepseek-chat",
+                InputType.TYPE_CLASS_TEXT
+                        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        String savedModel = Store.getAiModel(this);
+        aiModelInput.setText(savedModel.isEmpty()
+                ? AiAgent.presetById(current).model : savedModel);
+        box.addView(glassWrap(aiModelInput), wrapWidth());
+        box.addView(spacer(1, dp(10)));
+        box.addView(text(AiAgent.hasKey(this)
+                ? "API Key（已保存，加密存本地；重填可更换）"
+                : "API Key（加密存本地，不上传）", 13, SUB, true));
+        box.addView(spacer(1, dp(6)));
+        aiKeyInput = input(AiAgent.hasKey(this)
+                        ? "已保存 ••••••••" : "sk-…",
+                InputType.TYPE_CLASS_TEXT
+                        | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(glassWrap(aiKeyInput), wrapWidth());
+        box.addView(spacer(1, dp(10)));
+        LinearLayout keyRow = new LinearLayout(this);
+        keyRow.setOrientation(LinearLayout.HORIZONTAL);
+        View saveKeyBtn = Glass.button(this, "保存 Key",
+                v -> saveAiConfig(true));
+        keyRow.addView(saveKeyBtn, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        keyRow.addView(spacer(dp(10), 1));
+        View clearKeyBtn = Glass.button(this, "清除 Key", v -> {
+            AiAgent.clearKey(this);
+            if (aiKeyInput != null) {
+                aiKeyInput.setText("");
+                aiKeyInput.setHint("sk-…");
+            }
+            toast("Key 已清除");
+        });
+        keyRow.addView(clearKeyBtn, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(keyRow, wrapWidth());
+        box.addView(spacer(1, dp(14)));
+        box.addView(text("让它做什么", 13, SUB, true));
+        box.addView(spacer(1, dp(6)));
+        aiTaskInput = input("例如：打开抖音，搜一下猫咪视频",
+                InputType.TYPE_CLASS_TEXT);
+        box.addView(glassWrap(aiTaskInput), wrapWidth());
+        box.addView(spacer(1, dp(10)));
+        LinearLayout stepRow = new LinearLayout(this);
+        stepRow.setOrientation(LinearLayout.HORIZONTAL);
+        stepRow.setGravity(Gravity.CENTER_VERTICAL);
+        stepRow.addView(text("步数上限", 13, SUB, true));
+        stepRow.addView(spacer(dp(10), 1));
+        aiStepsInput = input("20", InputType.TYPE_CLASS_NUMBER);
+        aiStepsInput.setText(String.valueOf(
+                Store.getAiMaxSteps(this)));
+        stepRow.addView(glassWrap(aiStepsInput),
+                new LinearLayout.LayoutParams(dp(90),
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+        stepRow.addView(spacer(dp(14), 1));
+        TextView visionPill = text(Store.isAiVision(this)
+                ? "带截图：开" : "带截图：关", 13, SUB, true);
+        visionPill.setPadding(dp(10), dp(8), dp(10), dp(8));
+        visionPill.setContentDescription("AI带截图开关");
+        visionPill.setClickable(true);
+        visionPill.setOnClickListener(v -> {
+            boolean on = !Store.isAiVision(this);
+            Store.setAiVision(this, on);
+            visionPill.setText(on ? "带截图：开" : "带截图：关");
+            toast(on ? "每步带快速截图（视觉模型用）"
+                    : "只发控件树（纯文本模型用这个）");
+        });
+        stepRow.addView(visionPill);
+        box.addView(stepRow, wrapWidth());
+        box.addView(spacer(1, dp(12)));
+        LinearLayout runRow = new LinearLayout(this);
+        runRow.setOrientation(LinearLayout.HORIZONTAL);
+        View startBtn = Glass.button(this, "开始执行",
+                v -> startAiAgent(), skinAccent, 0.45f,
+                skinDark ? Color.WHITE : 0xFF1C1E24);
+        runRow.addView(startBtn, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        runRow.addView(spacer(dp(10), 1));
+        View stopBtn = Glass.button(this, "停止", v -> {
+            AiAgent.requestStop();
+            toast("已请求停止");
+        });
+        runRow.addView(stopBtn, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        box.addView(runRow, wrapWidth());
+        box.addView(spacer(1, dp(10)));
+        aiLogView = text("智能体日志会显示在这里", 13, SUB, false);
+        aiLogView.setContentDescription("AI日志");
+        box.addView(aiLogView);
+        return Glass.card(this, box, 26);
+    }
+
+    private void selectAiPreset(AiAgent.Preset preset) {
+        Store.setAiPreset(this, preset.id);
+        Store.setAiBaseUrl(this, preset.baseUrl);
+        Store.setAiModel(this, preset.model);
+        if (aiBaseInput != null) aiBaseInput.setText(preset.baseUrl);
+        if (aiModelInput != null) aiModelInput.setText(preset.model);
+        if (aiNoteView != null) aiNoteView.setText(preset.note);
+        for (Map.Entry<String, TextView> e : aiChipLabels.entrySet()) {
+            AiAgent.Preset p = AiAgent.presetById(e.getKey());
+            e.getValue().setText((p.id.equals(preset.id) ? "✓ " : "")
+                    + p.name);
+        }
+        toast("已选 " + preset.name);
+    }
+
+    /** 保存地址/模型/步数；Key 非空时加密保存后清空输入框。 */
+    private boolean saveAiConfig(boolean toastIt) {
+        try {
+            if (aiBaseInput != null) {
+                Store.setAiBaseUrl(this,
+                        aiBaseInput.getText().toString());
+            }
+            if (aiModelInput != null) {
+                Store.setAiModel(this,
+                        aiModelInput.getText().toString());
+            }
+            if (aiStepsInput != null) {
+                try {
+                    Store.setAiMaxSteps(this, Integer.parseInt(
+                            aiStepsInput.getText().toString().trim()));
+                } catch (Throwable ignored) {
+                }
+            }
+            String key = aiKeyInput == null ? ""
+                    : aiKeyInput.getText().toString().trim();
+            if (!key.isEmpty()) {
+                if (!AiAgent.saveKey(this, key)) {
+                    toast("Key 保存失败（系统钥匙串不可用），"
+                            + "没有明文保存");
+                    return false;
+                }
+                aiKeyInput.setText("");
+                aiKeyInput.setHint("已保存 ••••••••");
+            }
+            if (toastIt) {
+                toast(AiAgent.hasKey(this)
+                        ? "已保存，Key 加密存本地"
+                        : "已保存（还没填 Key，填了才能开始）");
+            }
+            return true;
+        } catch (Throwable t) {
+            toast("保存失败");
+            return false;
+        }
+    }
+
+    private void startAiAgent() {
+        try {
+            if (AiAgent.isRunning()) {
+                toast("智能体正在跑，先点停止");
+                return;
+            }
+            saveAiConfig(false);
+            if (!AiAgent.hasKey(this)) {
+                aiLog("还没填 API Key：选一家、填 Key 保存后"
+                        + "再开始。不填不影响中继模式。");
+                toast("先填 API Key");
+                return;
+            }
+            String task = aiTaskInput == null ? ""
+                    : aiTaskInput.getText().toString().trim();
+            if (task.isEmpty()) {
+                toast("先写让它做什么");
+                return;
+            }
+            if (Store.isKill(this)) {
+                toast("急停开关开着，先关掉急停");
+                return;
+            }
+            String key = AiAgent.loadKey(this);
+            if (key.isEmpty()) {
+                toast("Key 读不出来，重新填一次");
+                return;
+            }
+            String base = Store.getAiBaseUrl(this);
+            String model = Store.getAiModel(this);
+            int steps = Store.getAiMaxSteps(this);
+            boolean vision = Store.isAiVision(this);
+            aiLog("开始：" + task + "（模型 " + model
+                    + "，上限 " + steps + " 步）");
+            Thread thread = new Thread(() -> {
+                AiAgent.run(this,
+                        new AiAgent.HttpModel(base, model, key),
+                        task, steps, vision,
+                        new AiAgent.Listener() {
+                            @Override public void onLog(String line) {
+                                runOnUiThread(() -> aiLog(
+                                        AiAgent.sanitize(line, key)));
+                            }
+                            @Override public void onDone(
+                                    AiAgent.Result r) {
+                                runOnUiThread(() -> toast(
+                                        AiAgent.sanitize(
+                                                r.summary, key)));
+                            }
+                        });
+            }, "palm-ai-agent");
+            thread.setDaemon(true);
+            thread.start();
+        } catch (Throwable t) {
+            toast("启动失败");
+        }
+    }
+
+    private void aiLog(String line) {
+        try {
+            if (aiLogView == null || isFinishing()
+                    || isDestroyed()) return;
+            String old = String.valueOf(aiLogView.getText());
+            if (old.startsWith("智能体日志")) old = "";
+            String next = (old.isEmpty() ? "" : old + "\n") + line;
+            if (next.length() > 4000) {
+                next = next.substring(next.length() - 4000);
+            }
+            aiLogView.setText(next);
+        } catch (Throwable ignored) {
+        }
     }
 
     private View buildFloatCard() {
@@ -1429,18 +1749,38 @@ public class MainActivity extends Activity {
     // ---------------- Mine ----------------
     private LinearLayout buildMinePage() {
         LinearLayout col = pageColumn();
-        col.addView(sectionTitle("主题换装（背景 + 按钮/开关颜色一起换）"));
+        col.addView(sectionTitle("更多（一般不用）"));
+        col.addView(buildMoreCard());
+        col.addView(sectionTitle("主题换装"));
         col.addView(buildSkinCard());
         col.addView(sectionTitle("开发者"));
         col.addView(buildDeveloperCard());
         col.addView(sectionTitle("关于"));
         LinearLayout about = cardContent();
-        about.addView(text("Palm 1.2.5", 17, INK, true));
+        about.addView(text("Palm 1.2.7", 17, INK, true));
         about.addView(spacer(1, dp(4)));
         about.addView(text("由主开发者 paomian143 自主开发：液态玻璃界面与"
                 + "远程操控核心均为自写实现，仅复用第三方库 Shizuku"
                 + "（Apache-2.0）与 Android 系统 API。",
                 13, SUB, false));
+        about.addView(spacer(1, dp(12)));
+        final TextView refreshRow = text(
+                "高刷新率（120/144Hz）："
+                        + (Store.isHighRefresh(this) ? "开" : "关"),
+                15, INK, true);
+        refreshRow.setPadding(0, dp(8), 0, dp(8));
+        refreshRow.setContentDescription("高刷新率开关");
+        refreshRow.setClickable(true);
+        refreshRow.setOnClickListener(v -> {
+            boolean on = !Store.isHighRefresh(this);
+            Store.setHighRefresh(this, on);
+            refreshRow.setText("高刷新率（120/144Hz）："
+                    + (on ? "开" : "关"));
+            requestHighRefreshRate();
+            toast(on ? "高帧已开（请求设备最高刷新率）"
+                    : "高帧已关（系统默认）");
+        });
+        about.addView(refreshRow);
         col.addView(Glass.card(this, about, 26));
         col.addView(sectionTitle("缓存"));
         col.addView(buildCacheCard());
@@ -2086,7 +2426,7 @@ public class MainActivity extends Activity {
         dev.addView(infoRow("GitHub 仓库", "paomian143/Palm", v -> openUrl(
                 "https://github.com/paomian143/Palm")));
         dev.addView(hairline());
-        dev.addView(infoRow("检查更新", "当前 1.2.5", v -> checkUpdate()));
+        dev.addView(infoRow("检查更新", "当前 1.2.7", v -> checkUpdate()));
         updateStatus = text("", 12, SUB, false);
         updateStatus.setPadding(dp(2), dp(2), dp(2), dp(6));
         dev.addView(updateStatus);
@@ -2333,7 +2673,7 @@ public class MainActivity extends Activity {
                     navLens.setTranslationX(targetX);
                     return;
                 }
-                handler.postDelayed(this, 16);
+                handler.postDelayed(this, frameIntervalMs());
             }
         };
         handler.post(step);
@@ -2641,7 +2981,7 @@ public class MainActivity extends Activity {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(18), dp(6), dp(18),
-                dp(84) + navBarHeight() + dp(40));
+                dp(96) + navBarHeight() + dp(72));
         return col;
     }
 
@@ -2717,8 +3057,12 @@ public class MainActivity extends Activity {
                     // 1.2.3: faster, smoother spring (~140ms to
                     // settle, ~3% overshoot, no judder tail) so
                     // even a wedged page snaps home immediately.
-                    velocity += -0.30f * rawOver - 0.64f * velocity;
-                    rawOver += velocity;
+                    // dt-scaled: same feel at 60/120/144Hz.
+                    float f = Math.max(0.25f, Math.min(3f,
+                            frameIntervalMs() / 16.67f));
+                    velocity += (-0.30f * rawOver
+                            - 0.64f * velocity) * f;
+                    rawOver += velocity * f;
                     applyElastic();
                 }
             } catch (Throwable ignored) {
@@ -2728,7 +3072,7 @@ public class MainActivity extends Activity {
                 ticking = false;
                 return;
             }
-            handler.postDelayed(this.tick, 16);
+            handler.postDelayed(this.tick, frameIntervalMs());
         };
 
         private void ensureTicking() {
@@ -2743,7 +3087,7 @@ public class MainActivity extends Activity {
             if (!ticking && (rawOver != 0f || velocity != 0f)) {
                 ticking = true;
                 lastTickAt = android.os.SystemClock.uptimeMillis();
-                handler.postDelayed(tick, 16);
+                handler.postDelayed(tick, frameIntervalMs());
             }
         }
 
@@ -2962,6 +3306,13 @@ public class MainActivity extends Activity {
         TextView value = text("—", 14, SUB, true);
         statusValues.put(key, value);
         row.addView(value);
+        if ("a11y".equals(key)) {
+            row.setOnClickListener(v -> safeStart(new Intent(
+                    Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                    "打不开无障碍设置"));
+        } else if ("shizuku".equals(key)) {
+            row.setOnClickListener(v -> onShizukuRow());
+        }
         return row;
     }
 
@@ -3059,14 +3410,13 @@ public class MainActivity extends Activity {
             Glass.buzz(this);
             boolean now = !Store.getKill(this);
             Store.setKill(this, now);
-            if (now) {
-                Store.setServiceWanted(this, false);
-                LinkService.stop(this);
-                PalmWidget.refreshAll(this);
-                toast("急停已打开，服务已断开");
-            } else {
-                toast("急停已关闭，可重新启动服务");
+            // 1.2.7: 同悬浮球，急停不断连接，解除即恢复。
+            if (!now) {
+                Store.setServiceWanted(this, true);
+                try { LinkService.start(this); } catch (Throwable ignored) {}
             }
+            PalmWidget.refreshAll(this);
+            toast(now ? "急停已打开，AI 不能操作" : "急停已解除");
             updateKillUi(true);
             refreshStatus();
         });
@@ -3386,7 +3736,8 @@ public class MainActivity extends Activity {
             // One-line string the AI side auto-parses (same payload
             // as the pairing QR code).
             copyText("palm-connection", Pair.encode(baseUrl, token,
-                    nullToEmpty(Store.getPairCode(this))));
+                    nullToEmpty(Store.getPairCode(this)),
+                    Store.ensureAdminToken(this)));
             toast(baseUrl.isEmpty()
                     ? "已复制，但中继地址还是空的，先填地址再复制一次"
                     : "连接信息已复制，去 AI 那边粘贴就行");
@@ -3451,7 +3802,8 @@ public class MainActivity extends Activity {
                 return;
             }
             String payload = Pair.encode(baseUrl, token,
-                    nullToEmpty(Store.getPairCode(this)));
+                    nullToEmpty(Store.getPairCode(this)),
+                    Store.ensureAdminToken(this));
             Bitmap qr = Qr.toBitmap(payload, dp(260));
             if (qr == null) {
                 toast("连接信息太长，二维码生成失败，用复制连接信息吧");
@@ -3788,6 +4140,7 @@ public class MainActivity extends Activity {
     }
 
     private void toast(String message) {
+        if (isFinishing() || isDestroyed()) return;
         try {
             if (currentToast != null) currentToast.cancel();
             currentToast = Toast.makeText(this, message, Toast.LENGTH_SHORT);

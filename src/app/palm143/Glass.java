@@ -178,12 +178,12 @@ public class Glass extends FrameLayout {
             // whole edge band, like light on a thick glass edge.
             + "    float facing = clamp(dot(n, normalize(float2(-0.55, -1.0))),"
             + " 0.0, 1.0);\n"
-            + "    float edgeLight = pow(edge, 4.5) * inside;\n"
-            + "    col += half3(edgeLight * (0.004 + 0.014 * facing)"
+            + "    float edgeLight = pow(edge, 3.5) * inside;\n"
+            + "    col += half3(edgeLight * (0.012 + 0.034 * facing)"
             + " * (0.7 + 0.6 * uRim) * (1.0 + 0.5 * uPress));\n"
             + "    float away = clamp(dot(n, normalize(float2(0.55, 1.0))),"
             + " 0.0, 1.0);\n"
-            + "    col *= 1.0 - edgeLight * away * 0.05;\n"
+            + "    col *= 1.0 - edgeLight * away * 0.10;\n"
             + "\n"
             // Realistic environment reflection: fresnel-weighted sky/
             // horizon/ground gradient reflected off the rim normal,
@@ -195,7 +195,7 @@ public class Glass extends FrameLayout {
             + "    half3 ground = half3(0.72, 0.76, 0.72);\n"
             + "    half3 env = n.y < -0.15 ? mix(horizon, sky, clamp(-n.y, 0.0, 1.0))\n"
             + "        : mix(horizon, ground, clamp(n.y, 0.0, 1.0));\n"
-            + "    col = mix(col, env, fres * inside * 0.028 * (0.6 + 0.4 * uRim));\n"
+            + "    col = mix(col, env, fres * inside * 0.055 * (0.6 + 0.4 * uRim));\n"
             // Spectral rim like the 1.0.3 reference, but desaturated
             // toward grey so the fringe reads as real glass dispersion,
             // not neon paint. Broad edge^4 falloff, no thin ring.
@@ -210,7 +210,8 @@ public class Glass extends FrameLayout {
             // when the backdrop changes).
             + "    float ringDist = clamp(-d / max(uThickness * 0.16, 1.0), 0.0, 1.0);\n"
             + "    float ringBand = sin(ringDist * 3.14159);\n"
-            + "    col = mix(col, spec3, ringBand * ringBand * uRim * 0.0);\n"
+            + "    col = mix(col, half3(0.94), ringBand * ringBand * (0.05 + 0.25 * uRim) * inside);\n"
+            + "    col *= 1.0 - ringBand * away * 0.05 * inside;\n"
             + "    col += half3((sin(wrPhase) * 0.5 + wrWave2 * 0.5)"
             + " * uWrinkle * pow(edge, 3.0) * inside * 0.028);\n"
 
@@ -396,7 +397,7 @@ public class Glass extends FrameLayout {
         setWillNotDraw(false);
         radiusPx = dp(context, radiusDp);
         fallbackStroke.setStyle(Paint.Style.STROKE);
-        fallbackStroke.setStrokeWidth(Math.max(1f, dp(context, 0.75f)));
+        fallbackStroke.setStrokeWidth(Math.max(1f, dp(context, 1.1f)));
         setOutlineProvider(new ViewOutlineProvider() {
             @Override
             public void getOutline(View view, Outline outline) {
@@ -633,12 +634,12 @@ public class Glass extends FrameLayout {
         fallbackFill.setColor(fill);
         canvas.drawRoundRect(rect, r, r, fallbackFill);
         // Hairline rim + brighter top edge, echoing the shader highlight.
-        fallbackStroke.setColor(Color.argb(80, 255, 255, 255));
+        fallbackStroke.setColor(Color.argb(135, 255, 255, 255));
         float inset = fallbackStroke.getStrokeWidth() / 2f;
         rect.inset(inset, inset);
         canvas.drawRoundRect(rect, r, r, fallbackStroke);
         rect.set(inset, inset, w - inset, h * 0.55f);
-        fallbackStroke.setColor(Color.argb(110, 255, 255, 255));
+        fallbackStroke.setColor(Color.argb(175, 255, 255, 255));
         canvas.save();
         canvas.clipRect(0, 0, w, h * 0.5f);
         canvas.drawRoundRect(rect, r, r, fallbackStroke);

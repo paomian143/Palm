@@ -28,17 +28,35 @@ public class PalmApp extends Application {
             final Thread.UncaughtExceptionHandler prev =
                     Thread.getDefaultUncaughtExceptionHandler();
             Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
-                try {
-                    java.io.File f = new java.io.File(
-                            app.getFilesDir(), "crash.txt");
-                    try (java.io.FileWriter w = new java.io.FileWriter(f)) {
-                        w.write(thread.getName() + "\n"
-                                + android.util.Log.getStackTraceString(error));
-                    }
-                } catch (Throwable ignored) {
-                }
+                writeCrash(app, thread, error);
                 if (prev != null) prev.uncaughtException(thread, error);
             });
+        }
+    }
+
+    /** Write crash.txt (rotating the previous one to crash-prev.txt). */
+    static void writeCrash(Context app, Thread thread, Throwable error) {
+        try {
+            java.io.File dir = app.getFilesDir();
+            java.io.File f = new java.io.File(dir, "crash.txt");
+            try {
+                java.io.File prevFile =
+                        new java.io.File(dir, "crash-prev.txt");
+                if (f.exists()) {
+                    if (prevFile.exists()) prevFile.delete();
+                    f.renameTo(prevFile);
+                }
+            } catch (Throwable ignored) {
+            }
+            String when = new java.text.SimpleDateFormat(
+                    "yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+                    .format(new java.util.Date());
+            try (java.io.FileWriter w = new java.io.FileWriter(f)) {
+                w.write("Palm " + Engine.VERSION + " " + when
+                        + " thread=" + thread.getName() + "\n"
+                        + android.util.Log.getStackTraceString(error));
+            }
+        } catch (Throwable ignored) {
         }
     }
 
