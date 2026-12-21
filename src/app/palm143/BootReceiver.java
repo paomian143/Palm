@@ -28,8 +28,8 @@ public class BootReceiver extends BroadcastReceiver {
                     && !Store.getBaseUrl(ctx).isEmpty()) {
                 LinkService.start(ctx);
             }
-            if (Store.wasA11yOn(ctx) && !isA11yEnabled(ctx)) {
-                // 1.2.8: 先用 Shizuku 自动重开，失败才提醒手动开。
+            if (Store.wasA11yOn(ctx) && PalmA11y.instance == null) {
+                // 1.2.9: 被关/假开故障都先用 Shizuku 自动恢复，失败才提醒。
                 final Context app = ctx.getApplicationContext();
                 new Thread(() -> {
                     if (!Engine.ensureA11yViaShizuku(app)) {
@@ -46,8 +46,7 @@ public class BootReceiver extends BroadcastReceiver {
             String enabled = Settings.Secure.getString(
                     ctx.getContentResolver(),
                     Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            return enabled != null
-                    && enabled.contains(ctx.getPackageName());
+            return A11yList.isListed(enabled, ctx.getPackageName());
         } catch (Throwable t) {
             return false;
         }

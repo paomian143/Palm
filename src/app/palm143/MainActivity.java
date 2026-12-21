@@ -1633,8 +1633,8 @@ public class MainActivity extends Activity {
 
     private View buildFloatCard() {
         LinearLayout box = cardContent();
-        box.addView(text("按住说话松开预览，单击看状态/快捷急停，"
-                + "双击打开 Palm，可拖动贴边。", 13, SUB, false));
+        box.addView(text("按住说话松开预览，单击打开状态、再单击关闭，"
+                + "双击打开 Palm，可拖动贴边。大小可调，默认小号不挡视野。", 13, SUB, false));
         box.addView(floatToggleRow("悬浮球", "总开关：关掉后球不再显示",
                 () -> Store.isFloatOn(this), on -> {
                     Store.setFloatOn(this, on);
@@ -1694,14 +1694,14 @@ public class MainActivity extends Activity {
         box.addView(sizeLabel);
         SeekBar sizeBar = new SeekBar(this);
         sizeBar.setContentDescription("悬浮球大小");
-        sizeBar.setMax(44);
-        sizeBar.setProgress(Store.getFloatSize(this) - 44);
+        sizeBar.setMax(36); // 36..72dp
+        sizeBar.setProgress(Store.getFloatSize(this) - 36);
         sizeBar.setOnSeekBarChangeListener(
                 new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar b, int p,
                     boolean fromUser) {
-                Store.setFloatSize(MainActivity.this, p + 44);
-                sizeLabel.setText("大小 " + (p + 44));
+                Store.setFloatSize(MainActivity.this, p + 36);
+                sizeLabel.setText("大小 " + (p + 36));
                 FloatBall.sync(MainActivity.this, true);
             }
             @Override public void onStartTrackingTouch(SeekBar b) {}
@@ -1762,7 +1762,7 @@ public class MainActivity extends Activity {
         col.addView(buildDeveloperCard());
         col.addView(sectionTitle("关于"));
         LinearLayout about = cardContent();
-        about.addView(text("Palm 1.2.8", 17, INK, true));
+        about.addView(text("Palm 1.2.9", 17, INK, true));
         about.addView(spacer(1, dp(4)));
         about.addView(text("由主开发者 paomian143 自主开发：液态玻璃界面与"
                 + "远程操控核心均为自写实现，仅复用第三方库 Shizuku"
@@ -2431,7 +2431,7 @@ public class MainActivity extends Activity {
         dev.addView(infoRow("GitHub 仓库", "paomian143/Palm", v -> openUrl(
                 "https://github.com/paomian143/Palm")));
         dev.addView(hairline());
-        dev.addView(infoRow("检查更新", "当前 1.2.8", v -> checkUpdate()));
+        dev.addView(infoRow("检查更新", "当前 1.2.9", v -> checkUpdate()));
         updateStatus = text("", 12, SUB, false);
         updateStatus.setPadding(dp(2), dp(2), dp(2), dp(6));
         dev.addView(updateStatus);
@@ -3478,7 +3478,9 @@ public class MainActivity extends Activity {
         setStatus("online", ws ? "在线" : "离线", ws ? switchColor : SUB);
         setStatus("service", ws ? "运行中" : "未连接", ws ? switchColor : SUB);
         setDot(statusDots.get("service"), ws ? switchColor : FAINT);
-        setStatus("a11y", a11y ? "已开启" : "未开启", a11y ? switchColor : SUB);
+        setStatus("a11y", a11y ? "已开启"
+                : Engine.a11yFaulted(this) ? "故障·恢复中" : "未开启",
+                a11y ? switchColor : SUB);
         setDot(statusDots.get("a11y"), a11y ? switchColor : FAINT);
         setStatus("shizuku",
                 shizukuGranted ? "已授权" : (shizuku ? "待授权" : "未运行"),
@@ -3607,10 +3609,11 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 1.2.8: 无障碍被系统关后，打开 Palm 自动用 Shizuku 重开，
-     *  不用再手开。只恢复用户曾经开过的。 */
+    /** 1.2.9: 无障碍被系统关、或假开故障（开关开着服务已死）
+     *  时，打开 Palm 自动用 Shizuku 恢复，不用手关手开。
+     *  只恢复用户曾经开过的。 */
     private void healA11yIfNeeded() {
-        if (!Store.wasA11yOn(this) || BootReceiver.isA11yEnabled(this)) {
+        if (!Store.wasA11yOn(this) || PalmA11y.instance != null) {
             return;
         }
         new Thread(() -> {

@@ -69,6 +69,7 @@ public class LinkService extends Service {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private volatile Thread worker;
+    private volatile Thread a11yWatchdog;
     private volatile Socket currentSocket;
 
     // ------------------------------------------------------------- 启停 API
@@ -112,6 +113,7 @@ public class LinkService extends Service {
             running = true;
             try { startForegroundCompat(); } catch (Throwable ignored) {}
             try { ensureWorker(); } catch (Throwable ignored) {}
+            try { ensureA11yWatchdog(); } catch (Throwable ignored) {}
             return START_STICKY;
         }
         running = true;
@@ -120,6 +122,7 @@ public class LinkService extends Service {
         // reads as a first-launch flash-crash. Never let it escape.
         try { startForegroundCompat(); } catch (Throwable ignored) {}
         try { ensureWorker(); } catch (Throwable ignored) {}
+        try { ensureA11yWatchdog(); } catch (Throwable ignored) {}
         return START_STICKY;
     }
 
@@ -135,7 +138,7 @@ public class LinkService extends Service {
                 try { startForegroundCompat(); } catch (Throwable ignored) {}
                 try { ensureWorker(); } catch (Throwable ignored) {}
                 if (Store.wasA11yOn(this)
-                        && !BootReceiver.isA11yEnabled(this)) {
+                        && PalmA11y.instance == null) {
                     new Thread(() -> Engine.ensureA11yViaShizuku(this),
                             "palm-a11y-heal").start();
                 }
@@ -155,6 +158,8 @@ public class LinkService extends Service {
         wsActive = false;
         PalmWidget.refreshAll(this);
         shutdownWorker();
+        Thread wd = a11yWatchdog;
+        if (wd != null) wd.interrupt();
         if (instance == this) {
             instance = null;
         }
@@ -182,6 +187,37 @@ public class LinkService extends Service {
         worker = new Thread(this::linkLoop, "palm-link");
         worker.setDaemon(true);
         worker.start();
+    }
+
+    /** 1.2.9 无障碍看门狗：连接服务活着时定期查假开故障
+     *  （名单有 Palm、服务已死），发现就摘加恢复，不用等用户
+     *  打开 App 手动关开。用户手动关掉时名单里没有 Palm，
+     *  这里绝不擅自重开。恢复失败退避到 2 分钟再试，不刷屏
+     *  改 settings。 */
+    private synchronized void ensureA11yWatchdog() {
+        if (a11yWatchdog != null && a11yWatchdog.isAlive()) return;
+        a11yWatchdog = new Thread(() -> {
+            long delayMs = 8_000L;
+            while (running) {
+                try { Thread.sleep(delayMs); }
+                catch (InterruptedException e) { return; }
+                if (!running) return;
+                try {
+                    if (Store.wasA11yOn(this)
+                            && Engine.a11yFaulted(this)) {
+                        boolean ok =
+                                Engine.ensureA11yViaShizuku(this);
+                        delayMs = ok ? 30_000L : 120_000L;
+                    } else {
+                        delayMs = 30_000L;
+                    }
+                } catch (Throwable ignored) {
+                    delayMs = 120_000L;
+                }
+            }
+        }, "palm-a11y-watchdog");
+        a11yWatchdog.setDaemon(true);
+        a11yWatchdog.start();
     }
 
     private void startForegroundCompat() {

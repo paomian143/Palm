@@ -461,7 +461,7 @@ public class PalmRunTest {
                 home = System.getProperty("user.home");
             }
             java.io.File out = new java.io.File(home,
-                    "workspace/your_files/Palm-1.2.6-ui.png");
+                    "workspace/your_files/Palm-1.2.9-ui.png");
             try (java.io.FileOutputStream fos =
                     new java.io.FileOutputStream(out)) {
                 shot.compress(Bitmap.CompressFormat.PNG, 100, fos);
@@ -519,7 +519,7 @@ public class PalmRunTest {
                 .create().start().resume().visible();
         act = ctl.get();
         idle(1000);
-        assertEquals("1.2.7", Engine.VERSION);
+        assertEquals("1.2.9", Engine.VERSION);
         Store.setKill(act, false);
         Store.setTrustUntil(act,
                 System.currentTimeMillis() + Guard.TRUST_MS);
@@ -845,6 +845,40 @@ public class PalmRunTest {
                 f.toPath()), "UTF-8").contains("boom-test-2"));
         f.delete(); prev.delete();
         System.out.println("CRASH LOGGER OK");
+    }
+
+    /** 1.2.9: 假开故障名单解析 + 悬浮球小号默认/范围。 */
+    @Test public void a11yFaultAndFloatSize() throws Exception {
+        ctl = Robolectric.buildActivity(MainActivity.class)
+                .create().start().resume().visible();
+        act = ctl.get(); idle(500);
+        String pkg = "app.palm143";
+        String mine = pkg + "/" + pkg + ".PalmA11y";
+        String other = "com.example/com.example.Svc";
+        // fault state: listed but (in test) instance null
+        assertTrue(A11yList.isListed(other + ":" + mine, pkg));
+        assertFalse(A11yList.isListed(other, pkg));
+        assertFalse(A11yList.isListed(null, pkg));
+        assertFalse(A11yList.isListed("app.palm143x/app.palm143x.S", pkg));
+        assertEquals(other, A11yList.without(other + ":" + mine, pkg));
+        assertEquals("", A11yList.without(mine, pkg));
+        assertEquals(other + ":" + mine,
+                A11yList.with(other + ":" + mine, pkg));
+        assertEquals(mine, A11yList.with("", pkg));
+        assertEquals(mine, A11yList.with(null, pkg));
+        assertTrue(A11yList.isSafe(other + ":" + mine));
+        assertFalse(A11yList.isSafe("x;rm -rf /"));
+        // float size: default small, clamp 36..72
+        assertEquals(44, Store.FLOAT_SIZE_DEFAULT);
+        assertEquals(36, Store.clampFloatSize(10));
+        assertEquals(72, Store.clampFloatSize(999));
+        Store.setFloatSize(act, 10);
+        assertEquals(36, Store.getFloatSize(act));
+        Store.setFloatSize(act, 999);
+        assertEquals(72, Store.getFloatSize(act));
+        Store.setFloatSize(act, 44);
+        assertEquals(44, Store.getFloatSize(act));
+        System.out.println("A11Y FAULT + FLOAT SIZE OK");
     }
 
     View findText(String tx) { refresh(); return findTextIn(

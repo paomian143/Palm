@@ -365,15 +365,34 @@ public final class Store {
         prefs(ctx).edit().putInt("float_shape", shape).apply();
     }
 
-    /** Ball size in dp, 44..88. */
+    /** Ball size in dp, 36..72, default 44 (1.2.9: old 58
+     *  default blocked too much of the screen; users still on
+     *  the old default are migrated once, then free to resize). */
+    public static final int FLOAT_SIZE_MIN = 36;
+    public static final int FLOAT_SIZE_MAX = 72;
+    public static final int FLOAT_SIZE_DEFAULT = 44;
+
+    public static int clampFloatSize(int dp) {
+        return Math.max(FLOAT_SIZE_MIN,
+                Math.min(FLOAT_SIZE_MAX, dp));
+    }
+
     public static int getFloatSize(Context ctx) {
-        return Math.max(44, Math.min(88,
-                safeInt(ctx, "float_size", 58)));
+        if (!safeBoolean(ctx, "float_size_v129")) {
+            prefs(ctx).edit().putBoolean("float_size_v129", true)
+                    .apply();
+            if (safeInt(ctx, "float_size", FLOAT_SIZE_DEFAULT) == 58) {
+                prefs(ctx).edit().putInt("float_size",
+                        FLOAT_SIZE_DEFAULT).apply();
+            }
+        }
+        return clampFloatSize(safeInt(ctx, "float_size",
+                FLOAT_SIZE_DEFAULT));
     }
 
     public static void setFloatSize(Context ctx, int dp) {
         prefs(ctx).edit().putInt("float_size",
-                Math.max(44, Math.min(88, dp))).apply();
+                clampFloatSize(dp)).apply();
     }
 
     /** Ball opacity percent, 35..100. */

@@ -46,7 +46,7 @@ import java.util.ArrayList;
  *   都在「工具」页悬浮球卡里调，存 Store。
  * - 球上小圆点 = 连接状态（绿在线 / 红急停 / 灰离线），
  *   无障碍没开时显示「!」角标。
- * - 单击（无预览时）弹出小窗：状态 + 快捷急停/恢复 + 打开 Palm。
+ * - 单击（无预览时）打开状态小窗，再单击球关闭（无单独关闭钮）。
  * - 按住 >350ms 开始语音识别（系统 SpeechRecognizer，需录音
  *   权限），松开弹预览框可改字，点「发送」或再单击球发送：
  *   存入语音留言队列，AI 用 voice.next 工具取走，同时复制到
@@ -162,7 +162,7 @@ public class FloatBall extends Service {
                 ? new Notification.Builder(this, CHANNEL)
                 : new Notification.Builder(this);
         Notification n = b.setContentTitle("Palm 悬浮球")
-                .setContentText("按住说话，单击看状态，双击打开 Palm")
+                .setContentText("按住说话，单击开/关状态，双击打开 Palm")
                 .setSmallIcon(android.R.drawable.presence_online)
                 .setContentIntent(pi)
                 .setOngoing(true)
@@ -317,8 +317,10 @@ public class FloatBall extends Service {
                 : "离线，未连接中继";
         box.addView(panelText(state, Color.WHITE));
         if (!a11y) {
-            box.addView(panelText("无障碍未开启，悬浮球只能说话/看状态，"
-                    + "AI 还不能看屏操控。", 0xFFFFB340));
+            box.addView(panelText(Engine.a11yFaulted(this)
+                    ? "无障碍故障，正在自动恢复…"
+                    : "无障碍未开启，悬浮球只能说话/看状态，AI 还不能看屏操控。",
+                    0xFFFFB340));
         }
         int notes = Store.voiceNoteCount(this);
         if (notes > 0) {
@@ -361,7 +363,7 @@ public class FloatBall extends Service {
                     LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         }
         box.addView(row);
-        box.addView(panelButton("关闭", v -> hidePanel()));
+        box.addView(panelText("再点一次悬浮球关闭", 0xFF8494A8));
         try { wm.addView(panel, panelLp(false)); }
         catch (Throwable ignored) { panel = null; }
     }
@@ -592,19 +594,20 @@ public class FloatBall extends Service {
             // status dot
             int dot = Store.isKill(getContext()) ? 0xFFFF3B30
                     : LinkService.wsActive ? 0xFF34C759 : 0xFF9AA4B2;
+            float badge = Math.min(w, h) * 0.16f;
             paint.setColor(Color.WHITE);
-            canvas.drawCircle(w - dp(11), dp(11), dp(7), paint);
+            canvas.drawCircle(w - badge, badge, badge * 0.95f, paint);
             paint.setColor(dot);
-            canvas.drawCircle(w - dp(11), dp(11), dp(5), paint);
+            canvas.drawCircle(w - badge, badge, badge * 0.68f, paint);
             // accessibility badge
             if (PalmA11y.instance == null) {
                 paint.setColor(0xFFFF9F0A);
-                canvas.drawCircle(dp(11), dp(11), dp(8), paint);
+                canvas.drawCircle(badge, badge, badge, paint);
                 paint.setColor(Color.WHITE);
-                paint.setTextSize(dp(11));
+                paint.setTextSize(badge * 1.35f);
                 paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
                 paint.setTextAlign(Paint.Align.CENTER);
-                canvas.drawText("!", dp(11), dp(15), paint);
+                canvas.drawText("!", badge, badge * 1.45f, paint);
             }
         }
 
@@ -651,6 +654,11 @@ public class FloatBall extends Service {
                         if (panelInput != null) {
                             // Preview open: single tap on ball = send.
                             sendPreview();
+                            lastTapAt = 0;
+                        } else if (panel != null) {
+                            // 1.2.9: status panel open -> tap ball
+                            // again closes it (no close button).
+                            hidePanel();
                             lastTapAt = 0;
                         } else if (now - lastTapAt < 350) {
                             lastTapAt = 0;

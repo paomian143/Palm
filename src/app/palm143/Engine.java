@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class Engine {
 
-    public static final String VERSION = "1.2.8";
+    public static final String VERSION = "1.2.9";
 
     private static final int MAX_FILE_READ_BYTES = 2 * 1024 * 1024;
     private static final int MAX_SHELL_OUTPUT_CHARS = 64 * 1024;
@@ -886,30 +886,74 @@ public final class Engine {
         }
     }
 
-    /** 1.2.8 保活：无障碍被系统关（划掉后台/覆盖装/ColorOS 杀进程）
-     *  后，用 Shizuku（shell 权限）把它加回 enabled 列表，不动别人
-     *  的无障碍服务。只在用户曾经开过时调用，绝不擅自首开。 */
-    public static boolean ensureA11yViaShizuku(Context ctx) {
+    /** 1.2.9 保活/故障恢复。两种坏法都修：
+     *  (a) 无障碍被系统关（划掉后台/覆盖装/ColorOS 杀进程）：
+     *      用 Shizuku 加回 enabled 列表，不动别人的服务。
+     *  (b) 假开故障（2026-12-21 真机）：开关在系统设置里是开的、
+     *      名单里也有 Palm，但服务进程已死，设置页报「此服务
+     *      出现故障」、Palm 首页显示未开启。旧逻辑一看名单有
+     *      就返回成功，永远不修。现在识别 instance==null 且
+     *      名单有 Palm，先摘掉再加回，逼系统重新绑定。
+     *  只在用户曾经开过时调用，绝不擅自首开。synchronized 防
+     *  看门狗/打开 App/开机三处并发摘加打架。 */
+    public static synchronized boolean ensureA11yViaShizuku(Context ctx) {
         try {
-            String mine = ctx.getPackageName() + "/"
-                    + ctx.getPackageName() + ".PalmA11y";
+            if (PalmA11y.instance != null) return true;
+            String pkg = ctx.getPackageName();
             String cur = android.provider.Settings.Secure.getString(
                     ctx.getContentResolver(),
                     android.provider.Settings.Secure
                             .ENABLED_ACCESSIBILITY_SERVICES);
-            if (cur != null && cur.contains(ctx.getPackageName())) {
-                return true;
+            if (!A11yList.isSafe(cur)) return false;
+            boolean listed = A11yList.isListed(cur, pkg);
+            if (listed) {
+                // Fault state: cycle off -> on to force rebind.
+                String off = A11yList.without(cur, pkg);
+                JSONObject r1 = shellViaShizuku(
+                        "settings put secure "
+                        + "enabled_accessibility_services '"
+                        + off + "'", 8000);
+                if (r1 == null || r1.optInt("exit_code", -1) != 0) {
+                    return false;
+                }
+                try { Thread.sleep(700); }
+                catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
             }
-            if (cur != null && !cur.matches("[A-Za-z0-9._/:]*")) {
-                return false;
-            }
-            String next = (cur == null || cur.isEmpty())
-                    ? mine : cur + ":" + mine;
+            String next = A11yList.with(cur, pkg);
             String cmd = "settings put secure "
                     + "enabled_accessibility_services '" + next + "'; "
                     + "settings put secure accessibility_enabled 1";
             JSONObject r = shellViaShizuku(cmd, 8000);
-            return r != null && r.optInt("exit_code", -1) == 0;
+            if (r == null || r.optInt("exit_code", -1) != 0) {
+                return false;
+            }
+            // Give the system a moment to bind; success is the
+            // command landing even if binding takes a beat longer.
+            for (int i = 0; i < 30 && PalmA11y.instance == null; i++) {
+                try { Thread.sleep(100); }
+                catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 名单里有 Palm 但服务没活着 = 假开故障（看门狗判据）。
+     *  用户手动关掉时名单里没有，看门狗不会跟用户对着干。 */
+    public static boolean a11yFaulted(Context ctx) {
+        if (PalmA11y.instance != null) return false;
+        try {
+            String cur = android.provider.Settings.Secure.getString(
+                    ctx.getContentResolver(),
+                    android.provider.Settings.Secure
+                            .ENABLED_ACCESSIBILITY_SERVICES);
+            return A11yList.isListed(cur, ctx.getPackageName());
         } catch (Throwable t) {
             return false;
         }

@@ -1,1 +1,1 @@
-{"apkUrl": "https://github.com/paomian143/Palm/releases/download/v1.2.8/Palm-1.2.8.apk", "notes": "1.2.8：无障碍保活——划掉后台服务不跟着死，覆盖装/开机/打开 Palm 时无障碍被系统关掉会自动恢复不用手开；权限卡新增保活引导（电池不优化/锁定后台/自启动）。含1.2.7急停修复与首页精简、1.2.6默认极速与内置AI（DeepSeek/豆包/通义）。", "versionCode": 128, "versionName": "1.2.8"}
+{"apkUrl": "https://github.com/paomian143/Palm/releases/download/v1.2.9/Palm-1.2.9.apk", "notes": "1.2.9：修无障碍假开故障自动恢复（看门狗摘加重绑，不用手关手开）；悬浮球默认小号44dp、大小可调36-72不挡视野；状态窗去关闭钮，点球开再点关。含1.2.8保活、1.2.7急停修复、1.2.6默认极速与内置AI。", "versionCode": 129, "versionName": "1.2.9"}
